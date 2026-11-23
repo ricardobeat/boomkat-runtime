@@ -326,6 +326,29 @@ thead th {
   max-width: 80ch;
 }
 
+.api-desc + .api-desc {
+  margin-top: 8px;
+}
+
+.api-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.api-list li {
+  margin: 4px 0;
+}
+
+tr[id] {
+  scroll-margin-top: 20px;
+}
+
+tr:target {
+  background: var(--dither-soft);
+}
+
 .api-item pre {
   margin: 0 0 4px;
 }

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Serving TypeScript and JSX · bkr docs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="site-head">
+    <a class="brand" href="../index.html">
+      <svg viewBox="0 0 12 12" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true"><g fill="currentColor"><rect x="3" y="0" width="1" height="1"/><rect x="8" y="0" width="1" height="1"/><rect x="2" y="1" width="2" height="1"/><rect x="8" y="1" width="2" height="1"/><rect x="2" y="2" width="8" height="1"/><rect x="2" y="3" width="1" height="1"/><rect x="9" y="3" width="1" height="1"/><rect x="2" y="4" width="1" height="1"/><rect x="9" y="4" width="1" height="1"/><rect x="2" y="5" width="1" height="1"/><rect x="4" y="5" width="1" height="1"/><rect x="7" y="5" width="1" height="1"/><rect x="9" y="5" width="1" height="1"/><rect x="2" y="6" width="1" height="1"/><rect x="9" y="6" width="1" height="1"/><rect x="1" y="7" width="2" height="1"/><rect x="9" y="7" width="2" height="1"/><rect x="2" y="8" width="1" height="1"/><rect x="9" y="8" width="1" height="1"/><rect x="2" y="9" width="8" height="1"/></g><g fill="currentColor" opacity=".4"><rect x="5" y="6" width="2" height="1"/></g></svg>
+      <span>bkr</span>
+    </a>
+    <nav class="nav-links">
+      <a href="../tutorials/first-server.html">tutorials</a>
+      <a href="permissions.html" aria-current="page">guides</a>
+      <a href="../reference/modules.html">reference</a>
+      <a href="../architecture/runtime.html">architecture</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <p class="label">guide</p>
+    <h1>Serving TypeScript and JSX</h1>
+    <p class="lede">
+      Serve browser TypeScript and JSX with source maps straight from <code>bkr</code>, without an external build step.
+    </p>
+
+    <div class="band" aria-hidden="true"></div>
+
+    <h2>Serve a directory with on-demand transpilation</h2>
+    <p>
+      Map a wildcard route ending in <code>/*</code> to a directory with <code>transpile: true</code>:
+    </p>
+    <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">serve</span> } <span class="ink-s2">from</span> <span class="ink-s9">"http"</span>;
+
+<span class="ink-s5">serve</span>({
+  <span class="ink-s2">port</span>: <span class="ink-s5">8080</span>,
+  <span class="ink-s2">routes</span>: {
+    <span class="ink-s9">"/app/*"</span>: { <span class="ink-s2">dir</span>: <span class="ink-s9">"./client"</span>, <span class="ink-s2">transpile</span>: <span class="ink-s5">true</span> },
+  },
+});</code></pre>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">--allow-net=:8080</span> <span class="ink-s9">--allow-read=./client</span> <span class="ink-s9">server.ts</span></code></pre>
+    <p>
+      When a browser requests <code>/app/main.js</code>, <code>bkr</code> looks for <code>main.js</code>, then <code>main.tsx</code>, <code>main.ts</code>, <code>main.jsx</code>, <code>main.mts</code>, and <code>main.cts</code>. Matching sources are transpiled to <code>text/javascript</code> and cached in memory until their mtime or size changes, so edits show up on the next reload without restarting.
+    </p>
+    <p>
+      Linked source maps are served at <code>/app/main.js.map</code> by default. Pass <code>sourceMaps: "inline"</code> to embed the map or <code>false</code> to omit it. Non-script files are served as-is with an extension-based <code>Content-Type</code>, and every response includes a weak <code>ETag</code>.
+    </p>
+    <p class="note">
+      Automatic JSX emits imports from <code>&lt;jsxImportSource&gt;/jsx-runtime</code> (default <code>preact</code>). Include an <code>&lt;script type="importmap"&gt;</code> in your HTML so the browser resolves bare specifiers to your served vendor routes.
+    </p>
+
+    <h2>Transpile a single file manually</h2>
+    <p>
+      If you want full control over headers or want to pre-render at startup into a static buffered <code>Response</code>, call <code>transpileWithMap()</code> from the <code>typescript</code> module:
+    </p>
+    <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">serve</span> } <span class="ink-s2">from</span> <span class="ink-s9">"http"</span>;
+<span class="ink-s2">import</span> { <span class="ink-s2">readText</span> } <span class="ink-s2">from</span> <span class="ink-s9">"file"</span>;
+<span class="ink-s2">import</span> { <span class="ink-s2">transpileWithMap</span> } <span class="ink-s2">from</span> <span class="ink-s9">"typescript"</span>;
+
+<span class="ink-s2">const</span> <span class="ink-s2">source</span> <span class="ink-s2">=</span> <span class="ink-s2">await</span> <span class="ink-s5">readText</span>(<span class="ink-s9">"./app.tsx"</span>);
+<span class="ink-s2">const</span> { <span class="ink-s2">code</span>, <span class="ink-s2">map</span> } <span class="ink-s2">=</span> <span class="ink-s5">transpileWithMap</span>(<span class="ink-s2">source</span>, {
+  <span class="ink-s2">filename</span>: <span class="ink-s9">"app.tsx"</span>,
+  <span class="ink-s2">jsxImportSource</span>: <span class="ink-s9">"preact"</span>,
+});
+
+<span class="ink-s5">serve</span>({
+  <span class="ink-s2">port</span>: <span class="ink-s5">8080</span>,
+  <span class="ink-s2">routes</span>: {
+    <span class="ink-s9">"/app.js"</span>: <span class="ink-s2">new</span> <span class="ink-s5">Response</span>(<span class="ink-s9">`${code}\n//# sourceMappingURL=/app.js.map`</span>, {
+      <span class="ink-s2">headers</span>: { <span class="ink-s9">"content-type"</span>: <span class="ink-s9">"text/javascript; charset=utf-8"</span> },
+    }),
+    <span class="ink-s9">"/app.js.map"</span>: <span class="ink-s2">new</span> <span class="ink-s5">Response</span>(<span class="ink-s2">map</span>, {
+      <span class="ink-s2">headers</span>: { <span class="ink-s9">"content-type"</span>: <span class="ink-s9">"application/json; charset=utf-8"</span> },
+    }),
+  },
+});</code></pre>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">--allow-net=:8080</span> <span class="ink-s9">--allow-read=./app.tsx</span> <span class="ink-s9">server.ts</span></code></pre>
+    <p>
+      For a single self-contained file with an embedded map, call <code>transpile(source, { filename: "app.tsx", sourceMap: "inline" })</code> instead.
+    </p>
+    <p>
+      The transpiler strips types and lowers JSX using boomkat's parser. It does not bundle, rewrite import paths, type-check, or downlevel JavaScript.
+    </p>
+
+    <h2>Related</h2>
+    <ul>
+      <li><a href="websockets-and-tls.html">WebSockets and HTTPS</a></li>
+      <li><a href="../reference/modules.html#typescript"><code>typescript</code> module reference</a></li>
+      <li><a href="../reference/modules.html#http"><code>http</code> module reference</a></li>
+    </ul>
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <div class="foot-bar">
+        <span><a href="https://tomasi.studio/">&copy; 2026 tomasi.studio</a></span>
+        <span class="eof">eof</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

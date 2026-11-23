@@ -17,32 +17,29 @@
     </a>
     <nav class="nav-links">
       <a href="first-server.html" aria-current="page">tutorials</a>
-      <a href="../how-to/permissions-and-config.html">how-to</a>
+      <a href="../guides/permissions.html">guides</a>
       <a href="../reference/modules.html">reference</a>
-      <a href="../architecture/architecture.html">architecture</a>
+      <a href="../architecture/runtime.html">architecture</a>
     </nav>
   </header>
 
   <main class="wrap">
     <p class="label">tutorial</p>
-    <h1>Your first HTTP server with bkr</h1>
+    <h1>Your first HTTP server</h1>
     <p class="lede">
-      Build <code>bkr</code>, inspect a module's required permissions with <code>bkr check</code>, and serve HTTP routes with scoped network and file grants.
+      Install <code>bkr</code>, write a small TypeScript server, and run it with scoped network and file permissions.
     </p>
 
     <div class="band" aria-hidden="true"></div>
 
-    <h2>Prerequisites</h2>
-    <p>Install a release binary with the install script, or build from source alongside the <code>../boomkat</code> repository with <code>c3c</code> (v0.8.5+) and OpenSSL 3:</p>
-    <pre class="ink"><code><span class="ink-s0"># Install a release binary</span>
-<span class="ink-s5">curl</span> <span class="ink-s9">https://boomkat.run/install</span> | <span class="ink-s5">sh</span>
+    <h2>Install <code>bkr</code></h2>
+    <p>Install a prebuilt binary:</p>
+    <pre class="ink"><code><span class="ink-s5">curl</span> <span class="ink-s9">https://boomkat.run/install</span> | <span class="ink-s5">sh</span></code></pre>
+    <p class="note">
+      Building from source instead? See <a href="../architecture/runtime.html#building">Building from source</a>. Substitute <code>./out/bkr</code> for <code>bkr</code> in the commands below.
+    </p>
 
-<span class="ink-s0"># Or build from source</span>
-<span class="ink-s5">bash</span> <span class="ink-s9">scripts/build_uws.sh</span>
-<span class="ink-s5">c3c</span> <span class="ink-s9">build</span> <span class="ink-s9">bkr</span></code></pre>
-    <p>Building from source writes the binary to <code>out/bkr</code>.</p>
-
-    <h2>1. Write a basic HTTP server</h2>
+    <h2>1. Write a server</h2>
     <p>Create <code>server.ts</code>:</p>
     <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">serve</span> } <span class="ink-s2">from</span> <span class="ink-s9">"http"</span>;
 
@@ -56,27 +53,36 @@
 });
 
 <span class="ink-s2">console</span>.<span class="ink-s5">log</span>(<span class="ink-s9">"Listening on http://127.0.0.1:8080"</span>);</code></pre>
+    <p>
+      <code>"/health"</code> passes a static <code>Response</code> directly. <code>bkr</code> serializes it once at startup and serves it from native code without entering JS on each request.
+    </p>
 
-    <h2>2. Inspect required permissions</h2>
-    <p>Run <code>bkr check</code> to see which built-in modules the entry point imports and which permission flags they need:</p>
-    <pre class="ink"><code><span class="ink-s5">./out/bkr</span> <span class="ink-s9">check</span> <span class="ink-s9">server.ts</span></code></pre>
-    <p>Expected output:</p>
+    <h2>2. Check required permissions</h2>
+    <p><code>bkr check</code> scans static imports and tells you which flags a script will need:</p>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">check</span> <span class="ink-s9">server.ts</span></code></pre>
     <pre><code>1 modules scanned
   http -&gt; net
 try: --allow-net</code></pre>
 
-    <h2>3. Start the server with a scoped network grant</h2>
-    <p>Every capability is denied until granted. Pass <code>--allow-net=127.0.0.1:8080</code> so the script can bind only to that loopback address and port:</p>
-    <pre class="ink"><code><span class="ink-s5">./out/bkr</span> <span class="ink-s9">--allow-net=127.0.0.1:8080</span> <span class="ink-s9">server.ts</span></code></pre>
-    <p>In another terminal, test the routes:</p>
+    <h2>3. Start the server</h2>
+    <p>
+      Nothing is allowed by default. Scope the network grant to <code>127.0.0.1:8080</code> so the script can only bind that address:
+    </p>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">--allow-net=127.0.0.1:8080</span> <span class="ink-s9">server.ts</span></code></pre>
+    <p>In another terminal:</p>
     <pre class="ink"><code><span class="ink-s5">curl</span> <span class="ink-s9">http://127.0.0.1:8080/health</span>
 <span class="ink-s5">curl</span> <span class="ink-s9">http://127.0.0.1:8080/hello/margay</span></code></pre>
-    <p>Expected output:</p>
     <pre><code>OK
 {"hello":"margay"}</code></pre>
 
     <h2>4. Stream a file from disk</h2>
-    <p>Use <code>file.body(path)</code> to stream a file with bounded 64 KiB reads and socket backpressure. Create <code>note.txt</code> and add a route to <code>server.ts</code>:</p>
+    <p>
+      Create a text file to serve:
+    </p>
+    <pre class="ink"><code><span class="ink-s5">printf</span> <span class="ink-s9">"hello from disk\n"</span> &gt; <span class="ink-s9">note.txt</span></code></pre>
+    <p>
+      Add a <code>/note</code> route to <code>server.ts</code> using <code>body()</code> from the <code>file</code> module. It streams the file in 64 KiB chunks with socket backpressure instead of buffering the whole file in memory:
+    </p>
     <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">serve</span> } <span class="ink-s2">from</span> <span class="ink-s9">"http"</span>;
 <span class="ink-s2">import</span> { <span class="ink-s2">body</span> } <span class="ink-s2">from</span> <span class="ink-s9">"file"</span>;
 
@@ -85,16 +91,19 @@ try: --allow-net</code></pre>
   <span class="ink-s2">port</span>: <span class="ink-s5">8080</span>,
   <span class="ink-s2">routes</span>: {
     <span class="ink-s9">"/health"</span>: <span class="ink-s2">new</span> <span class="ink-s5">Response</span>(<span class="ink-s9">"OK"</span>),
+    <span class="ink-s9">"/hello/:name"</span>: (<span class="ink-s2">req</span>) <span class="ink-s2">=&gt;</span> <span class="ink-s2">Response</span>.<span class="ink-s5">json</span>({ <span class="ink-s2">hello</span>: <span class="ink-s2">req</span>.<span class="ink-s2">params</span>.<span class="ink-s2">name</span> }),
     <span class="ink-s9">"/note"</span>: () <span class="ink-s2">=&gt;</span> <span class="ink-s2">new</span> <span class="ink-s5">Response</span>(<span class="ink-s5">body</span>(<span class="ink-s9">"./note.txt"</span>)),
   },
 });</code></pre>
-    <p>Grant read access to <code>note.txt</code> alongside the network grant:</p>
-    <pre class="ink"><code><span class="ink-s5">./out/bkr</span> <span class="ink-s9">--allow-net=127.0.0.1:8080</span> <span class="ink-s9">--allow-read=./note.txt</span> <span class="ink-s9">server.ts</span></code></pre>
+    <p>Restart the server with read access to <code>note.txt</code>:</p>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">--allow-net=127.0.0.1:8080</span> <span class="ink-s9">--allow-read=./note.txt</span> <span class="ink-s9">server.ts</span></code></pre>
+    <pre class="ink"><code><span class="ink-s5">curl</span> <span class="ink-s9">http://127.0.0.1:8080/note</span></code></pre>
+    <pre><code>hello from disk</code></pre>
 
-    <h2>Next steps</h2>
+    <h2>Next</h2>
     <ul>
-      <li><a href="sqlite-and-tests.html">Query SQLite and run tests</a></li>
-      <li><a href="../how-to/permissions-and-config.html">Configure permissions with flags and <code>boomkat.toml</code></a></li>
+      <li><a href="sqlite-and-tests.html">SQLite and tests</a></li>
+      <li><a href="../guides/permissions.html">Permissions and <code>boomkat.toml</code></a></li>
       <li><a href="../reference/modules.html">Built-in modules reference</a></li>
     </ul>
   </main>

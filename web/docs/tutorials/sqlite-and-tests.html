@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Query SQLite and run tests · bkr docs</title>
+  <title>SQLite and tests · bkr docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
@@ -17,26 +17,24 @@
     </a>
     <nav class="nav-links">
       <a href="first-server.html" aria-current="page">tutorials</a>
-      <a href="../how-to/permissions-and-config.html">how-to</a>
+      <a href="../guides/permissions.html">guides</a>
       <a href="../reference/modules.html">reference</a>
-      <a href="../architecture/architecture.html">architecture</a>
+      <a href="../architecture/runtime.html">architecture</a>
     </nav>
   </header>
 
   <main class="wrap">
     <p class="label">tutorial</p>
-    <h1>Query SQLite and run tests</h1>
+    <h1>SQLite and tests</h1>
     <p class="lede">
-      Store records with the built-in <code>sqlite</code> module, manage connection and statement lifetimes with <code>using</code>, and verify behavior with <code>bkr test</code>.
+      Build a small data layer with the built-in <code>sqlite</code> module, test it with <code>bkr test</code>, and persist it to disk.
     </p>
 
     <div class="band" aria-hidden="true"></div>
 
-    <h2>1. Create a database helper module</h2>
+    <h2>1. Write a database module</h2>
     <p>
-      The optional <code>sqlite</code> module loads the system SQLite library (3.31+) at startup.
-      In-memory databases (<code>new Database()</code> or <code>":memory:"</code>) require no filesystem permissions.
-      Create <code>todos.ts</code>:
+      <code>sqlite</code> loads the system SQLite shared library (3.31+) at startup. In-memory databases need no filesystem permissions. Create <code>todos.ts</code>:
     </p>
     <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">Database</span> } <span class="ink-s2">from</span> <span class="ink-s9">"sqlite"</span>;
 
@@ -74,11 +72,11 @@
   };
 }</code></pre>
     <p>
-      Closing a <code>Database</code> finalizes its prepared statements. Implementing <code>Symbol.dispose</code> lets callers bind the wrapper with <code>using</code> so the connection closes on scope exit.
+      <code>db.close()</code> finalizes every prepared statement on that connection. Adding <code>Symbol.dispose</code> lets callers bind the store with <code>using</code> so it closes when the block exits.
     </p>
 
-    <h2>2. Write a test suite</h2>
-    <p>Create <code>todos.test.ts</code> using the built-in <code>test</code> module:</p>
+    <h2>2. Write tests</h2>
+    <p>Create <code>todos.test.ts</code>:</p>
     <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">test</span>, <span class="ink-s2">describe</span>, <span class="ink-s2">assertEquals</span>, <span class="ink-s2">assertThrows</span> } <span class="ink-s2">from</span> <span class="ink-s9">"test"</span>;
 <span class="ink-s2">import</span> { <span class="ink-s2">openTodos</span> } <span class="ink-s2">from</span> <span class="ink-s9">"./todos.ts"</span>;
 
@@ -92,36 +90,42 @@
   <span class="ink-s5">test</span>(<span class="ink-s9">"rolls back failed transactions"</span>, () <span class="ink-s2">=&gt;</span> {
     <span class="ink-s2">using</span> <span class="ink-s2">store</span> <span class="ink-s2">=</span> <span class="ink-s5">openTodos</span>();
     <span class="ink-s5">assertThrows</span>(() <span class="ink-s2">=&gt;</span> {
-      <span class="ink-s2">store</span>.<span class="ink-s5">addBatch</span>([<span class="ink-s9">"First"</span>, <span class="ink-s5">null</span> <span class="ink-s2">as</span> <span class="ink-s2"> unknown</span> <span class="ink-s2">as</span> <span class="ink-s2">string</span>]);
+      <span class="ink-s2">store</span>.<span class="ink-s5">addBatch</span>([<span class="ink-s9">"First"</span>, <span class="ink-s5">null</span> <span class="ink-s2">as</span> <span class="ink-s2">unknown</span> <span class="ink-s2">as</span> <span class="ink-s2">string</span>]);
     });
     <span class="ink-s5">assertEquals</span>(<span class="ink-s2">store</span>.<span class="ink-s5">all</span>(), []);
   });
 });</code></pre>
 
-    <h2>3. Run the test runner</h2>
-    <p>Run <code>bkr test</code> on the file (or omit the path to discover all <code>*.test.*</code>, <code>*_test.*</code>, and <code>*.spec.*</code> files under the working directory):</p>
-    <pre class="ink"><code><span class="ink-s5">./out/bkr</span> <span class="ink-s9">test</span> <span class="ink-s9">todos.test.ts</span></code></pre>
-    <p>Expected output:</p>
+    <h2>3. Run the test suite</h2>
+    <p>
+      Run <code>bkr test</code> on the file. Omit the path to discover all <code>*.test.*</code>, <code>*_test.*</code>, and <code>*.spec.*</code> files under the current directory:
+    </p>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">test</span> <span class="ink-s9">todos.test.ts</span></code></pre>
     <pre><code>todos.test.ts
   ✓ todos &gt; inserts and queries rows (0.45 ms)
   ✓ todos &gt; rolls back failed transactions (0.31 ms)
 
 2 passed (1.82 ms)</code></pre>
     <p>
-      Pass <code>--filter=rolls</code> to run matching tests only, or <code>--watch</code> to rerun in a fresh process whenever a file changes.
+      Use <code>--filter=rolls</code> to run matching tests only, or <code>--watch</code> to rerun in a fresh process when files change.
     </p>
 
-    <h2>4. Persist to a file on disk</h2>
+    <h2>4. Persist to disk</h2>
+    <p>Create <code>app.ts</code> and pass a file path to <code>openTodos</code>:</p>
+    <pre class="ink"><code><span class="ink-s2">import</span> { <span class="ink-s2">openTodos</span> } <span class="ink-s2">from</span> <span class="ink-s9">"./todos.ts"</span>;
+
+<span class="ink-s2">using</span> <span class="ink-s2">store</span> <span class="ink-s2">=</span> <span class="ink-s5">openTodos</span>(<span class="ink-s9">"./data/todos.db"</span>);
+<span class="ink-s2">store</span>.<span class="ink-s5">add</span>(<span class="ink-s9">"Ship release"</span>);
+<span class="ink-s2">console</span>.<span class="ink-s5">log</span>(<span class="ink-s2">store</span>.<span class="ink-s5">all</span>());</code></pre>
     <p>
-      Opening a file-backed SQLite database checks permissions for the database file and its <code>-journal</code>, <code>-wal</code>, and <code>-shm</code> sidecars.
-      Grant both <code>--allow-read</code> and <code>--allow-write</code> on the directory holding the database:
+      File-backed databases check read and write permissions for the database file plus its <code>-journal</code>, <code>-wal</code>, and <code>-shm</code> sidecars. Grant both on the directory holding the database:
     </p>
     <pre class="ink"><code><span class="ink-s5">mkdir</span> <span class="ink-s9">-p</span> <span class="ink-s9">./data</span>
-<span class="ink-s5">./out/bkr</span> <span class="ink-s9">--allow-read=./data</span> <span class="ink-s9">--allow-write=./data</span> <span class="ink-s9">app.ts</span></code></pre>
+<span class="ink-s5">bkr</span> <span class="ink-s9">--allow-read=./data</span> <span class="ink-s9">--allow-write=./data</span> <span class="ink-s9">app.ts</span></code></pre>
 
-    <h2>Next steps</h2>
+    <h2>Next</h2>
     <ul>
-      <li><a href="../how-to/serve-tsx-and-websockets.html">Serve TSX, HTTPS, and WebSockets</a></li>
+      <li><a href="../guides/typescript-and-jsx.html">Serving TypeScript and JSX</a></li>
       <li><a href="../reference/modules.html#sqlite"><code>sqlite</code> module reference</a></li>
       <li><a href="../reference/modules.html#test"><code>test</code> module reference</a></li>
     </ul>

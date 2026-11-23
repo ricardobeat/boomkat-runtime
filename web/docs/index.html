@@ -17,9 +17,9 @@
     </a>
     <nav class="nav-links">
       <a href="tutorials/first-server.html">tutorials</a>
-      <a href="how-to/permissions-and-config.html">how-to</a>
+      <a href="guides/permissions.html">guides</a>
       <a href="reference/modules.html">reference</a>
-      <a href="architecture/architecture.html">architecture</a>
+      <a href="architecture/runtime.html">architecture</a>
     </nav>
   </header>
 
@@ -27,47 +27,50 @@
     <p class="label">documentation</p>
     <h1>bkr</h1>
     <p class="lede">
-      Small JavaScript and TypeScript runtime on the Boomkat engine, uWebSockets, and OpenSSL.
+      A small JavaScript and TypeScript runtime on the boomkat engine, uWebSockets, and OpenSSL. Capabilities are denied until granted.
     </p>
+
+    <pre class="ink"><code><span class="ink-s5">curl</span> <span class="ink-s9">https://boomkat.run/install</span> | <span class="ink-s5">sh</span></code></pre>
 
     <div class="band" aria-hidden="true"></div>
 
     <div class="grid">
       <section class="card">
         <h2>Tutorials</h2>
-        <p class="quadrant-role">Step-by-step lessons that end with working code.</p>
+        <p class="quadrant-role">Start from an empty directory.</p>
         <ul>
-          <li><a href="tutorials/first-server.html">Your first HTTP server with bkr</a></li>
-          <li><a href="tutorials/sqlite-and-tests.html">Query SQLite and run tests</a></li>
+          <li><a href="tutorials/first-server.html">Your first HTTP server</a></li>
+          <li><a href="tutorials/sqlite-and-tests.html">SQLite and tests</a></li>
         </ul>
       </section>
 
       <section class="card">
-        <h2>How-to guides</h2>
-        <p class="quadrant-role">Direct steps for a specific task.</p>
+        <h2>Guides</h2>
+        <p class="quadrant-role">Common tasks and recipes.</p>
         <ul>
-          <li><a href="how-to/permissions-and-config.html">Configure permissions with flags and <code>boomkat.toml</code></a></li>
-          <li><a href="how-to/serve-tsx-and-websockets.html">Serve TSX, HTTPS, and WebSockets</a></li>
-          <li><a href="how-to/scale-http-and-workers.html">Scale HTTP servers and run module workers</a></li>
+          <li><a href="guides/permissions.html">Permissions and <code>boomkat.toml</code></a></li>
+          <li><a href="guides/typescript-and-jsx.html">Serving TypeScript and JSX</a></li>
+          <li><a href="guides/websockets-and-tls.html">WebSockets and HTTPS</a></li>
+          <li><a href="guides/scaling-and-workers.html">Scaling HTTP, workers, and time limits</a></li>
         </ul>
       </section>
 
       <section class="card">
         <h2>Reference</h2>
-        <p class="quadrant-role">Factual descriptions of modules, globals, and flags.</p>
+        <p class="quadrant-role">Modules, globals, and CLI flags.</p>
         <ul>
           <li><a href="reference/modules.html">Built-in modules</a></li>
           <li><a href="reference/globals.html">Web-standard globals</a></li>
-          <li><a href="reference/cli-and-permissions.html">CLI commands, flags, and <code>boomkat.toml</code></a></li>
+          <li><a href="reference/cli.html">CLI, flags, and <code>boomkat.toml</code></a></li>
         </ul>
       </section>
 
       <section class="card">
         <h2>Architecture</h2>
-        <p class="quadrant-role">Design choices, architecture, and permission model.</p>
+        <p class="quadrant-role">How the runtime works under the hood.</p>
         <ul>
-          <li><a href="architecture/architecture.html">Runtime architecture</a></li>
-          <li><a href="architecture/permissions-and-isolation.html">Permission model and isolation</a></li>
+          <li><a href="architecture/runtime.html">Runtime architecture and source layout</a></li>
+          <li><a href="architecture/security.html">Permission model and isolation</a></li>
         </ul>
       </section>
     </div>
