@@ -15,12 +15,41 @@ import { transpile } from "typescript";
 const MODULE_EXT = new Set([".js", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"]);
 const TS_SOURCES = [".tsx", ".ts", ".jsx", ".mts", ".cts"]; // same order as directory routes
 
-// Imports in transpiled output: statements start their own line and quote with
-// double quotes, and comments are gone. Anchoring the static forms on `";` at
-// the end of the line keeps text inside template literals out.
-const STATIC = /^(?:import|export)\b[^\n]*?\bfrom "((?:[^"\\]|\\.)*)";$/gm;
-const SIDE_EFFECT = /^import "((?:[^"\\]|\\.)*)";$/gm;
-const DYNAMIC = /\bimport\("((?:[^"\\]|\\.)*)"\)/g;
+// Imports in transpiled output, where statements start their own line,
+// strings use double quotes and comments are gone. String and template
+// literal bodies are masked first, so import-like text inside them is ignored.
+// (Strings end at a line break, so a quote inside a regex literal can at worst
+// hide imports on its own line.)
+const STATIC = /^(?:import|export)\b[^\n]*?\bfrom "\0(\d+)";$/gm;
+const SIDE_EFFECT = /^import "\0(\d+)";$/gm;
+const DYNAMIC = /\bimport\("\0(\d+)"\)/g;
+
+// Replace each string body with \0<index> and each template literal with an
+// empty one; returns the masked code and the decoded strings.
+function mask(code) {
+    const strings = [];
+    let out = "";
+    for (let i = 0; i < code.length; i++) {
+        const c = code[i];
+        if (c === '"' || c === "'") {
+            let j = i + 1;
+            while (j < code.length && code[j] !== c && code[j] !== "\n") j += code[j] === "\\" ? 2 : 1;
+            const body = code.slice(i + 1, j);
+            let value = body;
+            try { value = c === '"' ? JSON.parse(code.slice(i, j + 1)) : body; } catch {}
+            out += c + "\0" + (strings.push(value) - 1) + c;
+            i = j;
+        } else if (c === "`") {
+            let j = i + 1;
+            while (j < code.length && code[j] !== "`") j += code[j] === "\\" ? 2 : 1;
+            out += "``";
+            i = j;
+        } else {
+            out += c;
+        }
+    }
+    return { masked: out, strings };
+}
 
 const problems = [];
 const cwd = resolve(".");
@@ -55,8 +84,9 @@ async function resolveFile(spec, from) {
 }
 
 function importsOf(code) {
+    const { masked, strings } = mask(code);
     const specs = new Set();
-    for (const re of [STATIC, SIDE_EFFECT, DYNAMIC]) for (const m of code.matchAll(re)) specs.add(JSON.parse(`"${m[1]}"`));
+    for (const re of [STATIC, SIDE_EFFECT, DYNAMIC]) for (const m of masked.matchAll(re)) specs.add(strings[Number(m[1])]);
     return specs;
 }
 

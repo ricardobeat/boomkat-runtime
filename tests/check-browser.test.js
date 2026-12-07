@@ -41,7 +41,9 @@ test("a clean module graph passes", async () => {
             `import { vendor } from "/vendor/x.mjs";`, // server path: depends on routes, skipped
             `// import "./commented-out.ts";`,
             `const text = "import './in-a-string.ts'";`,
-            "const tpl = `\nimport x from \"./in-a-template.ts\"`;",
+            "const tpl = `\nimport x from \"./in-a-template.ts\";`;",
+            "const dyn = `await import(\"./in-a-template.js\")`;",
+            `const quoted = 'import("./in-single-quotes.js")';`,
             `const later = () => import("./lazy.tsx");`,
             `render(<p>{util + legacy}</p>, document.body);`,
         ].join("\n"),
