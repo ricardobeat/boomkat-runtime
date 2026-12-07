@@ -187,6 +187,19 @@ fn void Css.declaration(&self, String text, int depth, bool flat) {
     self.norm(value, VALUE, depth, flat);
 }
 
+// Whether the ':' at t[i] ends a media/container feature name, as in
+// "(min-width: 600px)": only an identifier may sit between it and the '('.
+// Pseudo-classes such as selector(:focus-visible) or (.card:hover) don't.
+fn bool feature_colon(String t, sz i) {
+    sz j = i;
+    while (j > 0 && is_ws(t[j - 1])) j--;
+    sz end = j;
+    while (j > 0 && (t[j - 1].is_alnum() || t[j - 1] == '-' || t[j - 1] == '_')) j--;
+    if (j == end) return false;
+    while (j > 0 && is_ws(t[j - 1])) j--;
+    return j > 0 && t[j - 1] == '(';
+}
+
 // Copy `t` with whitespace collapsed and commas, combinators and media
 // feature colons spaced. Strings, comments and url() go through as they are.
 fn void Css.norm(&self, String t, CssMode mode, int depth, bool flat) {
@@ -208,7 +221,7 @@ fn void Css.norm(&self, String t, CssMode mode, int depth, bool flat) {
             continue;
         }
         bool top = nest == 0;
-        if (c == ',' || c == ')' || (c == ':' && mode == AT && !top)) {
+        if (c == ',' || c == ')' || (c == ':' && mode == AT && !top && feature_colon(t, i))) {
             if (c == ')') nest--;
             out.append_char(c);
             i++;
