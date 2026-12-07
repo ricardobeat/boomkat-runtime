@@ -752,7 +752,19 @@ fn void js_transpile(JsCtx ctx, void* udata) {
         AstIndex* index = ast::index_begin(source, g_runtime.rt.rt.heap, opts);
         defer ast::index_end(index);
         if (!index.built || !index.use) {
-            ctx.throw_error(SYNTAX, (String)index.parser.err_msg[:index.parser.err_len]);
+            // Report where, as 1-based line:column (UTF-16 columns, like source maps).
+            uint line = 1;
+            uint col = 1;
+            uint end = index.parser.err_pos < source.len ? index.parser.err_pos : (uint)source.len;
+            for (uint i = 0; i < end; i++) {
+                if (source[i] == '\n') {
+                    line++;
+                    col = 1;
+                } else {
+                    col += utf16_units(source[i]);
+                }
+            }
+            ctx.throw_error(SYNTAX, string::tformat("%s (%d:%d)", (String)index.parser.err_msg[:index.parser.err_len], line, col));
             return;
         }
         SourceWriter writer = { .ast = &index.tree, .mapping = (ctx.arg(8).as_int(0)) != 0 };

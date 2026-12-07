@@ -8,6 +8,12 @@ for (const source of ['enum X {A}', 'const x: number = ;', 'const x =']) {
     try { transpile(source); } catch(e) { threw = e instanceof SyntaxError; }
     assert(threw, 'reject: '+source);
 }
+// Syntax errors say where: 1-based line:column, columns in UTF-16 units.
+for (const [source, where] of [['const x = ;', '(1:11)'], ['let a = 1;\nlet b = )', '(2:9)'], ['const s = "é😀"; let = ;', '(1:24)']]) {
+    let message = '';
+    try { transpile(source); } catch(e) { message = e.message; }
+    assert(message.endsWith(' ' + where), 'error position for ' + JSON.stringify(source) + ': ' + message);
+}
 const jsx = transpile('export const element = <p title="a &amp; b">Hi</p>', {filename:'view.tsx'});
 assert(jsx.includes('preact/jsx-runtime'), 'automatic JSX imports');
 assert(!jsx.includes('<p'), 'JSX lowered');
