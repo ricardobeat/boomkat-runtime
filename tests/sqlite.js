@@ -16,6 +16,16 @@ db.transaction(() => {
 })();
 assert(db.inTransaction === false, "transaction release left active state");
 throws(() => Object.getOwnPropertyDescriptor(Database.prototype,"inTransaction").get.call({}), "invalid transaction receiver accepted");
+// RETURNING reads back generated keys on ordinary tables.
+{
+    const r = new Database();
+    r.exec("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)");
+    const row = r.query("INSERT INTO t(v) VALUES (?) RETURNING id, rowid AS r, v").get("x");
+    assert(row.id === 1 && row.r === 1 && row.v === "x", "INSERT RETURNING lost generated keys");
+    assert(r.query("INSERT INTO t(v) VALUES (?) RETURNING rowid").get("y").id === 2, "RETURNING rowid on an aliased key failed");
+    r.close();
+}
+
 
 db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE, data BLOB, n INTEGER); CREATE INDEX names ON t(name);");
 const insert = db.prepare("INSERT INTO t(name, data, n) VALUES (?, ?, ?)");
