@@ -28,6 +28,7 @@ const Builtin[] BUILTINS = {
     { "crypto", $embed("js/crypto.js") },
     { "test", $embed("js/test.js") },
     { "repl", $embed("js/repl.js") },
+    { "args", $embed("js/args.js") },
 };
 
 

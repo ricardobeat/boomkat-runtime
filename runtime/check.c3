@@ -23,6 +23,7 @@ const Needs[] NEEDS = {
     { "path", "" },
     { "typescript", "" },
     { "crypto", "" },
+    { "args", "" },
 };
 
 fn void scan(String file, List{String}* seen, List{String}* found) {
