@@ -15,9 +15,9 @@ c3c build
 ./out/bkr --allow-net hello.js
 ```
 
-The current Homebrew OpenSSL archives require macOS 26+. `project.json`
-sets that deployment target for C3 and C sources; `scripts/build_uws.sh`
-uses the same target for the native shim. After changing the target, rebuild
+Builds target macOS 15 and later. `project.json` sets that deployment target
+for C3 and C sources; `scripts/build_uws.sh` uses the same target for the
+native shim. OpenSSL comes from Homebrew and is linked dynamically. After changing the target, rebuild
 the shim with `bash scripts/build_uws.sh` before building the runtime.
 
 On Linux, install `c3c`, a C/C++ compiler, and the OpenSSL, zlib and (optionally,
@@ -44,16 +44,17 @@ built-in or an error, and remote imports are not supported.
 
 | module | surface |
 |---|---|
-| `http` | `serve({ port, hostname, tls, routes, fetch, error, onListen })` -> `{ port, finished, stop(force) }`; `upgradeWebSocket(req)` |
+| `http` | `serve({ port, hostname, tls, routes, middleware, fetch, error, onListen })` -> `{ port, finished, stop(force), requestIP(req) }`; `upgradeWebSocket(req)`; `getCookie`, `setCookie`, `deleteCookie`, `serializeCookie` |
 | `net` | `connect({ hostname, port, tls })`, `listen({ hostname, port })`, `resolve(host)`; connections expose `read`, `write`, `closeWrite`, `close`, `readable`, `writable` |
 | `file` | `body`, `read`, `readText`, `write`, `writeText`, `open`, `stat`, `list`, `mkdir`, `remove`, `rename`, `copy`, `exists` |
 | `process` | `args`, `pid`, `execPath`, `exit`, `env`, `stdin`/`stdout`/`stderr`, `spawn`, `run` |
 | `path` | `join`, `resolve`, `relative`, `dirname`, `basename`, `extname`, `parse`, `format`, `toFileUrl`, `fromFileUrl` |
 | `permissions` | `query`, `request`, `revoke` |
-| `sqlite` (optional) | `Database`, `Statement`, `version`; synchronous prepared statements and transactions |
+| `sqlite` (optional) | `Database`, `Statement`, `version`; synchronous prepared statements, transactions (`.deferred`/`.immediate`/`.exclusive`) and `db.backup(path)` |
 | `crypto` | `randomBytes`, `sha256`, `hex`, `timingSafeEqual`, async `hashPassword` / `verifyPassword`, `subtle` |
 | `typescript` | `transpile(source, options)`, `transpileWithMap(source, options)`; native TS type erasure and JSX lowering to JavaScript source, with source maps |
 | `test` | `test`, `describe`, hooks and assertions for `bkr test` |
+| `args` | `parse(argv, spec)` -> `{ values, positionals }`, `help(spec)`, `ArgsError` |
 
 HTTP servers implement `Symbol.asyncDispose`: inside an async scope,
 `await using server = serve(options)` calls and awaits `server.stop()` at scope exit.
@@ -481,6 +482,14 @@ descriptors, conversions and wake callbacks fall back to the original JS method.
 
 `bkr check script.js` lists the built-ins a module graph imports and the
 flags it will probably need.
+
+`bkr check --browser [--import-map=index.html] client/main.tsx` checks browser
+code the way a browser will load it: every module is parsed, with syntax errors
+reported as `file: message (line:column)`; relative imports must name a file that
+exists (a `.js` import of a TS source is accepted, as directory routes serve it);
+and bare imports must be in the import map, read from an HTML page's
+`<script type="importmap">` or a JSON file. That includes the
+`<jsxImportSource>/jsx-runtime` import JSX compiles to. It exits 1 on problems.
 
 `bkr test` runs test files; see [Testing](#testing).
 

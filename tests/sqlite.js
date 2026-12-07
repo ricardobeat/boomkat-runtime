@@ -16,6 +16,40 @@ db.transaction(() => {
 })();
 assert(db.inTransaction === false, "transaction release left active state");
 throws(() => Object.getOwnPropertyDescriptor(Database.prototype,"inTransaction").get.call({}), "invalid transaction receiver accepted");
+// Transaction modes: BEGIN <mode> at the top level, savepoints when nested.
+{
+    const m = new Database();
+    m.exec("CREATE TABLE t(v)");
+    const add = m.transaction((v) => { m.query("INSERT INTO t VALUES (?)").run(v); return v; });
+    assert(add.deferred === add && typeof add.immediate === "function" && typeof add.exclusive === "function", "transaction modes missing");
+    assert(add.immediate("a") === "a" && add.exclusive("b") === "b", "transaction mode results lost");
+    assert(m.inTransaction === false, "transaction mode left a transaction open");
+    const failing = m.transaction(() => { add.immediate("nested"); throw new Error("stop"); });
+    throws(() => failing.immediate(), "failing transaction did not throw");
+    assert(m.inTransaction === false, "failed transaction left a transaction open");
+    assert(m.query("SELECT group_concat(v) AS v FROM t").get().v === "a,b", "failed transaction was not rolled back");
+    m.exec("BEGIN");
+    add.immediate("inside"); // nests as a savepoint instead of a second BEGIN
+    m.exec("ROLLBACK");
+    assert(m.query("SELECT count(*) AS n FROM t").get().n === 2, "outer rollback missed a nested transaction");
+    m.close();
+}
+
+{
+    const b = new Database();
+    for (const bad of [undefined, "", 42, "file:x.db"]) throws(() => b.backup(bad), "backup accepted " + String(bad));
+    b.close();
+}
+// RETURNING reads back generated keys on ordinary tables.
+{
+    const r = new Database();
+    r.exec("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)");
+    const row = r.query("INSERT INTO t(v) VALUES (?) RETURNING id, rowid AS r, v").get("x");
+    assert(row.id === 1 && row.r === 1 && row.v === "x", "INSERT RETURNING lost generated keys");
+    assert(r.query("INSERT INTO t(v) VALUES (?) RETURNING rowid").get("y").id === 2, "RETURNING rowid on an aliased key failed");
+    r.close();
+}
+
 
 db.exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE, data BLOB, n INTEGER); CREATE INDEX names ON t(name);");
 const insert = db.prepare("INSERT INTO t(name, data, n) VALUES (?, ?, ?)");
@@ -110,7 +144,9 @@ assert(errorEntries === 0, "error construction re-entered JS");
 assert(constraint && constraint.code === "SQLITE_2067", "extended error code missing");
 insert.run("after error", null, 1);
 assert(count.get().n === 6, "statement not reusable after failure");
-for (const sql of ["ATTACH ':memory:' AS other", "VACUUM INTO '/tmp/sqlite-escape.db'", "PRAGMA TEMP_STORE_DIRECTORY='/tmp'", "PRAGMA temp_store=FILE", "SELECT load_extension('/tmp/libbad')"])
+// In-memory attachments open no files; file targets need read and write grants.
+db.exec("ATTACH ':memory:' AS scratch; DETACH scratch");
+for (const sql of ["ATTACH '/tmp/sqlite-escape.db' AS other", "VACUUM INTO '/tmp/sqlite-escape.db'", "PRAGMA TEMP_STORE_DIRECTORY='/tmp'", "PRAGMA temp_store=FILE", "SELECT load_extension('/tmp/libbad')"])
     throws(() => db.exec(sql), "file bypass accepted: " + sql);
 const unsafe = db.query('SELECT 1 AS "__proto__"').get();
 assert(unsafe.__proto__ === 1 && Object.getPrototypeOf(unsafe) === null, "column polluted prototype");

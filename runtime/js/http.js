@@ -71,8 +71,6 @@ function isNotModified(req, etag) {
     return match !== null && match.split(",").some((tag) => tag.trim() === etag);
 }
 
-const notModified = (etag) => new Response(null, { status: 304, headers: { etag } });
-
 // Transpiled sources are kept per path and re-used until the file's mtime or
 // size changes, so a request costs one stat instead of a read and a parse.
 function sourceLoader(mode) {
@@ -98,9 +96,17 @@ function sourceLoader(mode) {
     };
 }
 
-function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
+function directoryHandler(dir, prefix, transpileOn, sourceMaps, extra) {
     const mode = transpileOn ? sourceMaps : false;
     const load = sourceLoader(mode);
+    // Route-level headers (cache-control, CSP...) go on every file response;
+    // content-type and etag are always the route's own.
+    const headers = (own) => {
+        const out = new Headers(extra);
+        for (const [name, value] of Object.entries(own)) out.set(name, value);
+        return out;
+    };
+    const notModified = (etag) => new Response(null, { status: 304, headers: headers({ etag }) });
     return async function directory(req) {
         let pathname;
         try { pathname = new URL(req.url).pathname; } catch { return new Response("Bad Request", { status: 400 }); }
@@ -114,7 +120,7 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
                     if (entry.map !== null) {
                         if (isNotModified(req, entry.etag)) return notModified(entry.etag);
                         return new Response(entry.map, {
-                            headers: { "content-type": "application/json; charset=utf-8", etag: entry.etag },
+                            headers: headers({ "content-type": "application/json; charset=utf-8", etag: entry.etag }),
                         });
                     }
                 }
@@ -128,12 +134,12 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
                     ? entry.code
                     : entry.code + "\n//# sourceMappingURL=" + pathname + ".map";
                 return new Response(body, {
-                    headers: { "content-type": "text/javascript; charset=utf-8", etag: entry.etag },
+                    headers: headers({ "content-type": "text/javascript; charset=utf-8", etag: entry.etag }),
                 });
             }
             if (isNotModified(req, etagOf(found.info))) return notModified(etagOf(found.info));
             return new Response(fileBody(found.path), {
-                headers: { "content-type": mimeType(found.rel), etag: etagOf(found.info) },
+                headers: headers({ "content-type": mimeType(found.rel), etag: etagOf(found.info) }),
             });
         } catch (error) {
             if (error && error.code === "PERMISSION_DENIED") return new Response("Forbidden", { status: 403 });
@@ -143,16 +149,16 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
     };
 }
 
-// A route value { dir, transpile, sourceMaps } serves a directory. The path
+// A route value { dir, transpile, sourceMaps, headers } serves a directory. The path
 // must end in /*; GET and HEAD are registered, and the bare prefix redirects
 // to the trailing-slash form.
-function compileDirectory(compiled, path, value) {
+function compileDirectory(compiled, path, value, middleware) {
     if (!path.endsWith("/*")) throw new TypeError(`directory route ${path} must end in /*`);
     const prefix = path.slice(0, -2);
     if (prefix.includes(":") || prefix.includes("*"))
         throw new TypeError(`directory route ${path} cannot have parameters or wildcards in its prefix`);
     for (const key of Object.keys(value))
-        if (key !== "dir" && key !== "transpile" && key !== "sourceMaps")
+        if (key !== "dir" && key !== "transpile" && key !== "sourceMaps" && key !== "headers")
             throw new TypeError(`unsupported directory route option ${key}`);
     if (typeof value.dir !== "string" || value.dir === "")
         throw new TypeError(`directory route ${path} needs a dir`);
@@ -163,7 +169,15 @@ function compileDirectory(compiled, path, value) {
     const sourceMaps = value.sourceMaps === undefined ? "linked" : value.sourceMaps;
     if (sourceMaps !== "linked" && sourceMaps !== "inline" && sourceMaps !== false)
         throw new TypeError(`directory route ${path}: sourceMaps must be "linked", "inline" or false`);
-    const handler = directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps);
+    let extra = [];
+    if (value.headers !== undefined) {
+        if (!value.headers || typeof value.headers !== "object")
+            throw new TypeError(`directory route ${path}: headers must be an object, an array of pairs or Headers`);
+        // Pairs, not an object: repeated headers such as set-cookie stay separate.
+        const parsed = new Headers(value.headers);
+        extra = [...parsed];
+    }
+    const handler = middleware(directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps, extra));
     for (const method of ["GET", "HEAD"]) compiled.push({ path, method, handler, params: [] });
     if (prefix !== "") {
         const redirect = () => new Response(null, { status: 308, headers: { location: prefix + "/" } });
@@ -171,8 +185,23 @@ function compileDirectory(compiled, path, value) {
     }
 }
 
+// Middleware wraps a handler: each one receives the request, a `next` that runs
+// the rest of the chain, and the server. It may return its own Response, or
+// await next() and change what it returns. A chain stays synchronous unless a
+// middleware or the handler returns a promise.
+function composer(list) {
+    if (list === undefined) return (handler) => handler;
+    if (!Array.isArray(list) || !list.every((fn) => typeof fn === "function"))
+        throw new TypeError("middleware must be an array of functions");
+    if (!list.length) return (handler) => handler;
+    return (handler) => function handle(req, server) {
+        const dispatch = (i) => i === list.length ? handler(req, server) : list[i](req, () => dispatch(i + 1), server);
+        return dispatch(0);
+    };
+}
+
 // Validation and response snapshots happen before binding the listener.
-function compileRoutes(routes, fallback) {
+function compileRoutes(routes, fallback, middleware) {
     if (routes === undefined) return [];
     if (!routes || typeof routes !== "object" || Array.isArray(routes))
         throw new TypeError("routes must be an object");
@@ -196,7 +225,7 @@ function compileRoutes(routes, fallback) {
         }
         function add(method, handler) {
             if (typeof handler === "function") {
-                compiled.push({ path, method, handler, params });
+                compiled.push({ path, method, handler: middleware(handler), params });
             } else if (handler instanceof Response) {
                 if (handler.bodyUsed || handler._body instanceof ReadableStream)
                     throw new TypeError(`static route ${path} needs an unused buffered Response`);
@@ -211,11 +240,11 @@ function compileRoutes(routes, fallback) {
             }
         }
         if (value === false) {
-            add("*", fallback);
+            compiled.push({ path, method: "*", handler: fallback, params }); // already wrapped by serve()
         } else if (typeof value === "function" || value instanceof Response) {
             add("*", value);
         } else if (value && typeof value === "object" && !Array.isArray(value) && value.dir !== undefined) {
-            compileDirectory(compiled, path, value);
+            compileDirectory(compiled, path, value, middleware);
         } else {
             if (!value || typeof value !== "object" || Array.isArray(value))
                 throw new TypeError(`invalid route ${path}`);
@@ -243,7 +272,9 @@ export function serve(opts, fetch) {
     fetch = fetch || opts.fetch;
     if (fetch === undefined && opts.routes !== undefined) fetch = notFound;
     if (typeof fetch !== "function") throw new TypeError("serve() needs a fetch handler or routes");
-    const routes = compileRoutes(opts.routes, fetch);
+    const middleware = composer(opts.middleware);
+    fetch = middleware(fetch);
+    const routes = compileRoutes(opts.routes, fetch, middleware);
     const statics = [];
     if (opts.static) {
         for (const [path, res] of Object.entries(opts.static)) {
@@ -281,6 +312,16 @@ export function serve(opts, fetch) {
         finished,
         async [Symbol.asyncDispose]() { await server.stop(); },
         get workers() { return bk.httpPoolCount(index); },
+        // The peer address of the connection that sent `req`, or null once it
+        // has closed. Behind a proxy this is the proxy: read its forwarding
+        // headers only if you trust it.
+        requestIP(req) {
+            if (!(req instanceof Request) || !req._id) return null;
+            let address = bk.reqRemote(req._id);
+            if (!address) return null;
+            if (address.startsWith("::ffff:") && address.includes(".")) address = address.slice(7);
+            return { address, family: address.includes(":") ? "IPv6" : "IPv4" };
+        },
         stop(force = false) {
             bk.stop(index, force);
             if (!bk.httpPoolPending(index)) { closed(); return finished; }
@@ -306,4 +347,88 @@ export function serve(opts, fetch) {
     if (bk.httpPoolTarget() > 1) server.ready.then(() => console.log(`HTTP workers ready: ${server.workers}`));
     if (opts.onListen) opts.onListen(server);
     return server;
+}
+
+// ---- cookies ----
+
+const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const SAME_SITE = { strict: "Strict", lax: "Lax", none: "None" };
+
+// getCookie(req) returns every cookie as an object; getCookie(req, name) one
+// value or undefined. Values are percent-decoded when they decode cleanly.
+export function getCookie(req, name) {
+    const header = req.headers.get("cookie");
+    const all = {};
+    if (header) {
+        for (const part of header.split(";")) {
+            const eq = part.indexOf("=");
+            if (eq < 0) continue;
+            const key = part.slice(0, eq).trim();
+            if (!key || Object.prototype.hasOwnProperty.call(all, key)) continue; // first one wins, like browsers send most specific first
+            let value = part.slice(eq + 1).trim();
+            if (value.length > 1 && value[0] === '"' && value.at(-1) === '"') value = value.slice(1, -1);
+            try { value = decodeURIComponent(value); } catch {}
+            all[key] = value;
+        }
+    }
+    return name === undefined ? all : all[name];
+}
+
+// The Set-Cookie value for name=value. Options: path (default "/"), domain,
+// maxAge (seconds), expires (Date), httpOnly, secure, sameSite ("strict" |
+// "lax" | "none"), partitioned, and prefix ("secure" | "host"), which adds the
+// __Secure- / __Host- prefix and enforces its rules.
+export function serializeCookie(name, value, options = {}) {
+    name = String(name);
+    if (!COOKIE_NAME.test(name)) throw new TypeError(`invalid cookie name ${name}`);
+    const o = { path: "/", ...options };
+    if (o.prefix === "secure") { name = "__Secure-" + name; o.secure = true; }
+    else if (o.prefix === "host") {
+        name = "__Host-" + name;
+        if (o.domain !== undefined || o.path !== "/") throw new TypeError("__Host- cookies need path / and no domain");
+        o.secure = true;
+    } else if (o.prefix !== undefined) throw new TypeError("cookie prefix must be \"secure\" or \"host\"");
+    let out = name + "=" + encodeURIComponent(String(value));
+    if (o.maxAge !== undefined) {
+        if (!Number.isFinite(o.maxAge)) throw new TypeError("cookie maxAge must be a number of seconds");
+        out += "; Max-Age=" + Math.floor(o.maxAge);
+    }
+    if (o.expires !== undefined) {
+        if (!(o.expires instanceof Date) || isNaN(o.expires)) throw new TypeError("cookie expires must be a valid Date");
+        out += "; Expires=" + o.expires.toUTCString();
+    }
+    if (o.domain !== undefined) {
+        if (/[;\s]/.test(o.domain)) throw new TypeError("invalid cookie domain");
+        out += "; Domain=" + o.domain;
+    }
+    if (o.path) {
+        if (/[;\x00-\x1f]/.test(o.path)) throw new TypeError("invalid cookie path");
+        out += "; Path=" + o.path;
+    }
+    if (o.httpOnly) out += "; HttpOnly";
+    if (o.secure) out += "; Secure";
+    if (o.sameSite !== undefined) {
+        const sameSite = SAME_SITE[String(o.sameSite).toLowerCase()];
+        if (!sameSite) throw new TypeError("cookie sameSite must be strict, lax or none");
+        if (sameSite === "None" && !o.secure) throw new TypeError("sameSite none needs secure");
+        out += "; SameSite=" + sameSite;
+    }
+    if (o.partitioned) {
+        if (!o.secure) throw new TypeError("partitioned cookies need secure");
+        out += "; Partitioned";
+    }
+    return out;
+}
+
+const cookieHeaders = (target) => target instanceof Response ? target.headers : target;
+
+// Append a Set-Cookie header to a Response or Headers object.
+export function setCookie(target, name, value, options) {
+    cookieHeaders(target).append("set-cookie", serializeCookie(name, value, options));
+    return target;
+}
+
+// Expire a cookie. Pass the same path/domain/prefix it was set with.
+export function deleteCookie(target, name, options = {}) {
+    return setCookie(target, name, "", { ...options, maxAge: 0, expires: new Date(0) });
 }

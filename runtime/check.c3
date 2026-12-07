@@ -5,10 +5,39 @@ module bkr;
 
 import std::io;
 import std::collections::list;
+import std::io::file;
+import std::os::env;
+import std::os::process;
+
+faultdef NOT_FOUND;
 
 struct Needs {
     String name;
     String perms;
+}
+
+// `bkr check --browser ...` runs js/check.js as the main module instead: it
+// needs the parser, so it runs inside a VM with read access only.
+const String BROWSER_CHECK = $embed("js/check.js");
+const String BROWSER_CHECK_NAME = "[bkr check]";
+tlocal bool g_browser_check;
+
+fn bool browser_check_requested(String[] argv) {
+    if (argv.len < 2 || argv[1] != "check") return false;
+    foreach (a : argv[2..]) if (a == "--browser") return true;
+    return false;
+}
+
+fn String[] browser_check_argv(String[] argv) {
+    g_browser_check = true;
+    List{String} out;
+    out.init(mem);
+    out.push(argv[0]);
+    out.push("--no-prompt");
+    out.push("--allow-read");
+    out.push(absolute(BROWSER_CHECK_NAME).copy(mem));
+    foreach (a : argv[2..]) out.push(a);
+    return out.array_view();
 }
 
 const String[] MARKERS = { "from ", "import ", "import(", "require(" };
@@ -23,6 +52,9 @@ const Needs[] NEEDS = {
     { "path", "" },
     { "typescript", "" },
     { "crypto", "" },
+    { "args", "" },
+    { "test", "" },
+    { "repl", "" },
 };
 
 fn void scan(String file, List{String}* seen, List{String}* found) {
@@ -91,5 +123,49 @@ fn int check_main(String script) {
         foreach (p : wanted) flags.appendf(" --allow-%s", p);
         io::printfn("try:%s", flags.str_view());
     }
-    return 0;
+    return type_check(abs[:abs.rindex_of_char('/') ?? 0]);
+}
+
+// Run `tsc --noEmit` on the nearest tsconfig.json above `dir`, when a tsc is
+// installed ($TSC, or on PATH). Without either, say so and succeed.
+fn int type_check(String dir) {
+    String? tsc = find_tsc();
+    if (catch tsc) {
+        io::printn("type check: skipped, tsc not found (install TypeScript 7 or set TSC)");
+        return 0;
+    }
+    String? config = find_tsconfig(dir);
+    if (catch config) {
+        io::printn("type check: skipped, no tsconfig.json found");
+        return 0;
+    }
+    io::printfn("type check: %s --noEmit -p %s", tsc, config);
+    int? status = process::run({ tsc, "--noEmit", "-p", config }, SpawnOptions.INHERIT_ENV | SpawnOptions.INHERIT_STDIO);
+    if (catch status) {
+        io::eprintfn("error: cannot run %s", tsc);
+        return 1;
+    }
+    return status == 0 ? 0 : 1;
+}
+
+fn String? find_tsc() {
+    if (try own = env::tget_var("TSC")) return own;
+    String path = env::tget_var("PATH") ?? "";
+    foreach (d : path.tsplit(":")) {
+        if (!d.len) continue;
+        String candidate = string::tformat("%s/tsc", d);
+        if (file::exists(candidate) && !file::is_dir(candidate)) return candidate;
+    }
+    return NOT_FOUND~;
+}
+
+fn String? find_tsconfig(String dir) {
+    while (true) {
+        String candidate = string::tformat("%s/tsconfig.json", dir);
+        if (file::exists(candidate)) return candidate;
+        sz? slash = dir.rindex_of_char('/');
+        if (catch slash) return NOT_FOUND~;
+        if (slash == 0) return file::exists("/tsconfig.json") ? "/tsconfig.json" : NOT_FOUND~;
+        dir = dir[:slash];
+    }
 }
