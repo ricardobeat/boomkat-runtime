@@ -148,7 +148,7 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps, extra) {
 // A route value { dir, transpile, sourceMaps, headers } serves a directory. The path
 // must end in /*; GET and HEAD are registered, and the bare prefix redirects
 // to the trailing-slash form.
-function compileDirectory(compiled, path, value) {
+function compileDirectory(compiled, path, value, middleware) {
     if (!path.endsWith("/*")) throw new TypeError(`directory route ${path} must end in /*`);
     const prefix = path.slice(0, -2);
     if (prefix.includes(":") || prefix.includes("*"))
@@ -171,7 +171,7 @@ function compileDirectory(compiled, path, value) {
             throw new TypeError(`directory route ${path}: headers must be an object or Headers`);
         extra = Object.fromEntries(new Headers(value.headers));
     }
-    const handler = directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps, extra);
+    const handler = middleware(directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps, extra));
     for (const method of ["GET", "HEAD"]) compiled.push({ path, method, handler, params: [] });
     if (prefix !== "") {
         const redirect = () => new Response(null, { status: 308, headers: { location: prefix + "/" } });
@@ -179,8 +179,23 @@ function compileDirectory(compiled, path, value) {
     }
 }
 
+// Middleware wraps a handler: each one receives the request, a `next` that runs
+// the rest of the chain, and the server. It may return its own Response, or
+// await next() and change what it returns. A chain stays synchronous unless a
+// middleware or the handler returns a promise.
+function composer(list) {
+    if (list === undefined) return (handler) => handler;
+    if (!Array.isArray(list) || !list.every((fn) => typeof fn === "function"))
+        throw new TypeError("middleware must be an array of functions");
+    if (!list.length) return (handler) => handler;
+    return (handler) => function handle(req, server) {
+        const dispatch = (i) => i === list.length ? handler(req, server) : list[i](req, () => dispatch(i + 1), server);
+        return dispatch(0);
+    };
+}
+
 // Validation and response snapshots happen before binding the listener.
-function compileRoutes(routes, fallback) {
+function compileRoutes(routes, fallback, middleware) {
     if (routes === undefined) return [];
     if (!routes || typeof routes !== "object" || Array.isArray(routes))
         throw new TypeError("routes must be an object");
@@ -204,7 +219,7 @@ function compileRoutes(routes, fallback) {
         }
         function add(method, handler) {
             if (typeof handler === "function") {
-                compiled.push({ path, method, handler, params });
+                compiled.push({ path, method, handler: middleware(handler), params });
             } else if (handler instanceof Response) {
                 if (handler.bodyUsed || handler._body instanceof ReadableStream)
                     throw new TypeError(`static route ${path} needs an unused buffered Response`);
@@ -219,11 +234,11 @@ function compileRoutes(routes, fallback) {
             }
         }
         if (value === false) {
-            add("*", fallback);
+            add("*", fallback); // fallback is already wrapped
         } else if (typeof value === "function" || value instanceof Response) {
             add("*", value);
         } else if (value && typeof value === "object" && !Array.isArray(value) && value.dir !== undefined) {
-            compileDirectory(compiled, path, value);
+            compileDirectory(compiled, path, value, middleware);
         } else {
             if (!value || typeof value !== "object" || Array.isArray(value))
                 throw new TypeError(`invalid route ${path}`);
@@ -251,7 +266,9 @@ export function serve(opts, fetch) {
     fetch = fetch || opts.fetch;
     if (fetch === undefined && opts.routes !== undefined) fetch = notFound;
     if (typeof fetch !== "function") throw new TypeError("serve() needs a fetch handler or routes");
-    const routes = compileRoutes(opts.routes, fetch);
+    const middleware = composer(opts.middleware);
+    fetch = middleware(fetch);
+    const routes = compileRoutes(opts.routes, fetch, middleware);
     const statics = [];
     if (opts.static) {
         for (const [path, res] of Object.entries(opts.static)) {

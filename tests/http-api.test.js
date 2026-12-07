@@ -28,6 +28,53 @@ test("requestIP reports the peer of the request", async () => {
     });
 });
 
+test("middleware wraps routes, directories and the fallback in order", async () => {
+    const dir = `${here}/.http-api-mw-${Date.now()}`;
+    await mkdir(dir, { recursive: true });
+    await writeText(`${dir}/a.txt`, "file");
+    const seen = [];
+    try {
+        await withServer({
+            middleware: [
+                async (req, next) => {
+                    seen.push("outer:" + new URL(req.url).pathname);
+                    const res = await next();
+                    res.headers.set("x-outer", "1");
+                    return res;
+                },
+                (req, next) => req.headers.get("x-block") ? new Response("blocked", { status: 403 }) : next(),
+                (req, next, server) => (assert(server && server.port > 0, "middleware got no server"), next()),
+            ],
+            routes: {
+                "/sync": () => new Response("sync"),
+                "/param/:id": (req) => new Response(req.params.id),
+                "/files/*": { dir },
+                "/static": new Response("static"),
+            },
+            fetch: () => new Response("fallback", { status: 404 }),
+        }, async (base) => {
+            let res = await fetch(base + "/sync");
+            assertEquals([await res.text(), res.headers.get("x-outer")], ["sync", "1"]);
+            res = await fetch(base + "/param/42");
+            assertEquals([await res.text(), res.headers.get("x-outer")], ["42", "1"]);
+            res = await fetch(base + "/files/a.txt");
+            assertEquals([await res.text(), res.headers.get("x-outer")], ["file", "1"]);
+            res = await fetch(base + "/nowhere");
+            assertEquals([res.status, res.headers.get("x-outer")], [404, "1"]);
+            res = await fetch(base + "/sync", { headers: { "x-block": "1" } });
+            assertEquals([res.status, await res.text(), res.headers.get("x-outer")], [403, "blocked", "1"]);
+            // Static Response routes are answered natively, without middleware.
+            res = await fetch(base + "/static");
+            assertEquals([await res.text(), res.headers.get("x-outer")], ["static", null]);
+            assertEquals(seen, ["outer:/sync", "outer:/param/42", "outer:/files/a.txt", "outer:/nowhere", "outer:/sync"]);
+        });
+    } finally {
+        await remove(dir, { recursive: true });
+    }
+    assertThrows(() => serve({ port: 0, middleware: [1], fetch: () => new Response("") }), TypeError);
+    assertThrows(() => serve({ port: 0, middleware: () => {}, fetch: () => new Response("") }), TypeError);
+});
+
 test("directory routes add configured headers to every file response", async () => {
     const dir = `${here}/.http-api-dir-${Date.now()}`;
     await mkdir(dir, { recursive: true });
