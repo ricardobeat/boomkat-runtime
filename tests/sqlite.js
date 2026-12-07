@@ -16,6 +16,25 @@ db.transaction(() => {
 })();
 assert(db.inTransaction === false, "transaction release left active state");
 throws(() => Object.getOwnPropertyDescriptor(Database.prototype,"inTransaction").get.call({}), "invalid transaction receiver accepted");
+// Transaction modes: BEGIN <mode> at the top level, savepoints when nested.
+{
+    const m = new Database();
+    m.exec("CREATE TABLE t(v)");
+    const add = m.transaction((v) => { m.query("INSERT INTO t VALUES (?)").run(v); return v; });
+    assert(add.deferred === add && typeof add.immediate === "function" && typeof add.exclusive === "function", "transaction modes missing");
+    assert(add.immediate("a") === "a" && add.exclusive("b") === "b", "transaction mode results lost");
+    assert(m.inTransaction === false, "transaction mode left a transaction open");
+    const failing = m.transaction(() => { add.immediate("nested"); throw new Error("stop"); });
+    throws(() => failing.immediate(), "failing transaction did not throw");
+    assert(m.inTransaction === false, "failed transaction left a transaction open");
+    assert(m.query("SELECT group_concat(v) AS v FROM t").get().v === "a,b", "failed transaction was not rolled back");
+    m.exec("BEGIN");
+    add.immediate("inside"); // nests as a savepoint instead of a second BEGIN
+    m.exec("ROLLBACK");
+    assert(m.query("SELECT count(*) AS n FROM t").get().n === 2, "outer rollback missed a nested transaction");
+    m.close();
+}
+
 // RETURNING reads back generated keys on ordinary tables.
 {
     const r = new Database();

@@ -100,23 +100,37 @@ export class Database {
         bk.sqliteClose(s.id);
         s.closed = true;
     }
+    // Returns a function that runs `fn` in a transaction, nesting as a savepoint
+    // when one is already open. `.immediate` and `.exclusive` take the write lock
+    // up front (BEGIN IMMEDIATE/EXCLUSIVE), which avoids SQLITE_BUSY on lock
+    // upgrades when several connections write; `.deferred` is the default.
+    // Callbacks must be synchronous: the connection is shared by every request.
     transaction(fn) {
         databaseState(this);
         if (typeof fn !== "function") throw new TypeError("transaction requires a function");
         const db = this;
-        return function (...args) {
+        const variant = (mode) => function (...args) {
+            const nested = db.inTransaction;
             const name = "bkr_sqlite_" + ++transactionId;
-            db.exec("SAVEPOINT " + name);
+            db.exec(nested ? "SAVEPOINT " + name : "BEGIN " + mode);
             try {
                 const result = fn.apply(this, args);
                 if (result !== null && result !== undefined && typeof result.then === "function")
                     throw new TypeError("SQLite transactions require synchronous callbacks");
-                db.exec("RELEASE " + name);
+                db.exec(nested ? "RELEASE " + name : "COMMIT");
                 return result;
             } catch (error) {
-                try { db.exec("ROLLBACK TO " + name); db.exec("RELEASE " + name); } catch (_) {}
+                try {
+                    if (nested) { db.exec("ROLLBACK TO " + name); db.exec("RELEASE " + name); }
+                    else if (db.inTransaction) db.exec("ROLLBACK");
+                } catch (_) {}
                 throw error;
             }
         };
+        const run = variant("DEFERRED");
+        run.deferred = run;
+        run.immediate = variant("IMMEDIATE");
+        run.exclusive = variant("EXCLUSIVE");
+        return run;
     }
 }

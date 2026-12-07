@@ -33,6 +33,15 @@ if (mode === "deny") {
         assert(refused("ATTACH '/bkr-outside-grant.sqlite' AS o"), "ATTACH escaped the grant");
         assert(refused("ATTACH ? AS o", path + ".param"), "ATTACH with a bound path was allowed");
         assert(refused(`ATTACH 'file:${path}.uri' AS o`), "ATTACH accepted a URI");
+        // .immediate holds the write lock from the start, so another connection
+        // cannot write in between.
+        const other = new Database(path);
+        db.transaction(() => {
+            let busy;
+            try { other.exec("INSERT INTO t VALUES ('racing')"); } catch (e) { busy = e; }
+            assert(busy && busy.code.startsWith("SQLITE_5"), "immediate transaction did not take the write lock");
+        }).immediate();
+        other.close();
     }
     if (mode === "revoke") {
         const stmt = db.query("SELECT v FROM t");
