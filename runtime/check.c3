@@ -5,6 +5,11 @@ module bkr;
 
 import std::io;
 import std::collections::list;
+import std::io::file;
+import std::os::env;
+import std::os::process;
+
+faultdef NOT_FOUND;
 
 struct Needs {
     String name;
@@ -92,5 +97,49 @@ fn int check_main(String script) {
         foreach (p : wanted) flags.appendf(" --allow-%s", p);
         io::printfn("try:%s", flags.str_view());
     }
-    return 0;
+    return type_check(abs[:abs.rindex_of_char('/') ?? 0]);
+}
+
+// Run `tsc --noEmit` on the nearest tsconfig.json above `dir`, when a tsc is
+// installed ($TSC, or on PATH). Without either, say so and succeed.
+fn int type_check(String dir) {
+    String? tsc = find_tsc();
+    if (catch tsc) {
+        io::printn("type check: skipped, tsc not found (install TypeScript 7 or set TSC)");
+        return 0;
+    }
+    String? config = find_tsconfig(dir);
+    if (catch config) {
+        io::printn("type check: skipped, no tsconfig.json found");
+        return 0;
+    }
+    io::printfn("type check: %s --noEmit -p %s", tsc, config);
+    int? status = process::run({ tsc, "--noEmit", "-p", config }, SpawnOptions.INHERIT_ENV | SpawnOptions.INHERIT_STDIO);
+    if (catch status) {
+        io::eprintfn("error: cannot run %s", tsc);
+        return 1;
+    }
+    return status == 0 ? 0 : 1;
+}
+
+fn String? find_tsc() {
+    if (try own = env::tget_var("TSC")) return own;
+    String path = env::tget_var("PATH") ?? "";
+    foreach (d : path.tsplit(":")) {
+        if (!d.len) continue;
+        String candidate = string::tformat("%s/tsc", d);
+        if (file::exists(candidate) && !file::is_dir(candidate)) return candidate;
+    }
+    return NOT_FOUND~;
+}
+
+fn String? find_tsconfig(String dir) {
+    while (true) {
+        String candidate = string::tformat("%s/tsconfig.json", dir);
+        if (file::exists(candidate)) return candidate;
+        sz? slash = dir.rindex_of_char('/');
+        if (catch slash) return NOT_FOUND~;
+        if (slash == 0) return file::exists("/tsconfig.json") ? "/tsconfig.json" : NOT_FOUND~;
+        dir = dir[:slash];
+    }
 }
