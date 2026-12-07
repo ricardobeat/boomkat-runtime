@@ -369,7 +369,7 @@ fn void? boot() {
 
 fn void usage() {
     io::eprintn(
-        "usage: bkr check script.js | bkr [--allow-<perm>[=list]] [--deny-<perm>=list] [-A] [--no-prompt] [--no-sandbox] [--config file] [--time-limit=ms] [--http-workers=1..64] script.js [args...] | bkr [flags] [repl] | bkr test [flags] [--watch] [--filter=text] [paths...]"
+        "usage: bkr check script.js | bkr check --browser [--import-map=file] entry... | bkr [--allow-<perm>[=list]] [--deny-<perm>=list] [-A] [--no-prompt] [--no-sandbox] [--config file] [--time-limit=ms] [--http-workers=1..64] script.js [args...] | bkr [flags] [repl] | bkr test [flags] [--watch] [--filter=text] [paths...]"
     );
     io::eprintn("permissions: net read write env run ffi sys import");
     io::eprintn("--http-processes=1..64 runs isolated HTTP processes behind a native socket dispatcher");
@@ -434,7 +434,8 @@ extern fn CInt bkr_process_supervise(ZString* argv, CInt count);
 
 fn int main(String[] argv) {
     defer close_sqlite();
-    if (argv.len == 3 && argv[1] == "check") {
+    bool browser_check = browser_check_requested(argv);
+    if (argv.len == 3 && argv[1] == "check" && !browser_check) {
         init_perms();
         return check_main(argv[2]);
     }
@@ -444,7 +445,9 @@ fn int main(String[] argv) {
     }
     init_perms();
     g_runtime.perms.prompt = libc::isatty(0) != 0 && libc::isatty(2) != 0;
-    if (argv.len >= 2 && argv[1] == "test") {
+    if (browser_check) {
+        argv = browser_check_argv(argv);
+    } else if (argv.len >= 2 && argv[1] == "test") {
         String[]? rewritten = test_argv(argv);
         if (catch rewritten) return 2;
         argv = rewritten;
@@ -467,7 +470,8 @@ fn int main(String[] argv) {
         io::eprintfn("error: bootstrap failed: %s: %s", err, g_runtime.rt.last_error());
         return 1;
     }
-    char[]? src = g_testing ? TEST_RUNNER.copy(mem) : g_repl ? REPL_MAIN.copy(mem) : file::load(mem, g_runtime.main);
+    char[]? src = g_testing ? TEST_RUNNER.copy(mem) : g_repl ? REPL_MAIN.copy(mem)
+        : g_browser_check ? BROWSER_CHECK.copy(mem) : file::load(mem, g_runtime.main);
     if (catch err = src) {
         io::eprintfn("error: cannot read %s: %s", g_runtime.main, err);
         return 1;

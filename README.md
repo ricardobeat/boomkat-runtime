@@ -483,6 +483,14 @@ descriptors, conversions and wake callbacks fall back to the original JS method.
 `bkr check script.js` lists the built-ins a module graph imports and the
 flags it will probably need.
 
+`bkr check --browser [--import-map=index.html] client/main.tsx` checks browser
+code the way a browser will load it: every module is parsed, with syntax errors
+reported as `file: message (line:column)`; relative imports must name a file that
+exists (a `.js` import of a TS source is accepted, as directory routes serve it);
+and bare imports must be in the import map, read from an HTML page's
+`<script type="importmap">` or a JSON file. That includes the
+`<jsxImportSource>/jsx-runtime` import JSX compiles to. It exits 1 on problems.
+
 `bkr test` runs test files; see [Testing](#testing).
 
 Regression checks:

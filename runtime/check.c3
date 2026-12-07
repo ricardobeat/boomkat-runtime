@@ -11,6 +11,30 @@ struct Needs {
     String perms;
 }
 
+// `bkr check --browser ...` runs js/check.js as the main module instead: it
+// needs the parser, so it runs inside a VM with read access only.
+const String BROWSER_CHECK = $embed("js/check.js");
+const String BROWSER_CHECK_NAME = "[bkr check]";
+tlocal bool g_browser_check;
+
+fn bool browser_check_requested(String[] argv) {
+    if (argv.len < 2 || argv[1] != "check") return false;
+    foreach (a : argv[2..]) if (a == "--browser") return true;
+    return false;
+}
+
+fn String[] browser_check_argv(String[] argv) {
+    g_browser_check = true;
+    List{String} out;
+    out.init(mem);
+    out.push(argv[0]);
+    out.push("--no-prompt");
+    out.push("--allow-read");
+    out.push(absolute(BROWSER_CHECK_NAME).copy(mem));
+    foreach (a : argv[2..]) out.push(a);
+    return out.array_view();
+}
+
 const String[] MARKERS = { "from ", "import ", "import(", "require(" };
 
 const Needs[] NEEDS = {
