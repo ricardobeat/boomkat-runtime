@@ -4,11 +4,17 @@ import { imageType } from "../../lib/images.ts";
 import type { Store } from "../../lib/sqlite.ts";
 import type { Access } from "./access.ts";
 
+interface ImageBlob {
+	data?: Uint8Array<ArrayBuffer>;
+	mime: string;
+	size: number;
+}
+
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export function createImages({ q }: Store, access: Access) {
 	function checkCount(cardId: number) {
 		if (
-			q("SELECT count(*) AS n FROM images WHERE card_id=?").get(cardId).n >= 10
+			q("SELECT count(*) AS n FROM images WHERE card_id=?").get<{ n: number }>(cardId)!.n >= 10
 		)
 			fail(400, "A card can have up to 10 images");
 	}
@@ -53,9 +59,11 @@ export function createImages({ q }: Store, access: Access) {
 	}
 	function get(imageId: number, userId: number, metadataOnly: boolean) {
 		authorize(imageId, userId);
-		return metadataOnly
-			? q("SELECT mime,size FROM images WHERE id=?").get(imageId)
-			: q("SELECT data,mime,size FROM images WHERE id=?").get(imageId);
+		const row = metadataOnly
+			? q("SELECT mime,size FROM images WHERE id=?").get<ImageBlob>(imageId)
+			: q("SELECT data,mime,size FROM images WHERE id=?").get<ImageBlob>(imageId);
+		if (!row) fail(404, "Image not found");
+		return row;
 	}
 	function remove(imageId: number, userId: number) {
 		authorize(imageId, userId);

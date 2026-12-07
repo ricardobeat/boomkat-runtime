@@ -30,9 +30,9 @@ export function createBoardSnapshots({ db, q }: Store) {
 		stamp = "";
 	}
 	function load(boardId: number): string {
-		const row = snapshot.get(boardId);
+		const row = snapshot.get<{ snapshot: string }>(boardId);
 		if (!row) fail(404, "Board not found");
-		return row.snapshot as string;
+		return row.snapshot;
 	}
 	return (boardId: number): string => {
 		// Rollback does not rewind total_changes(). Never retain uncommitted
@@ -41,7 +41,7 @@ export function createBoardSnapshots({ db, q }: Store) {
 			clear();
 			return load(boardId);
 		}
-		const counters = version.get();
+		const counters = version.get<{ local: number; external: number }>()!;
 		const currentStamp = `${counters.local}:${counters.external}`;
 		if (currentStamp !== stamp) {
 			clear();

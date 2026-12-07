@@ -370,7 +370,7 @@ fn void? boot() {
 
 fn void usage() {
     io::eprintn(
-        "usage: bkr check script.js | bkr check --browser [--import-map=file] entry... | bkr fmt [--check] [paths...] | bkr [--allow-<perm>[=list]] [--deny-<perm>=list] [-A] [--no-prompt] [--no-sandbox] [--config file] [--time-limit=ms] [--http-workers=1..64] script.js [args...] | bkr [flags] [repl] | bkr test [flags] [--watch] [--filter=text] [paths...]"
+        "usage: bkr check script.js | bkr check --browser [--import-map=file] entry... | bkr fmt [--check] [paths...] | bkr types [dir] | bkr [--allow-<perm>[=list]] [--deny-<perm>=list] [-A] [--no-prompt] [--no-sandbox] [--config file] [--time-limit=ms] [--http-workers=1..64] script.js [args...] | bkr [flags] [repl] | bkr test [flags] [--watch] [--filter=text] [paths...]"
     );
     io::eprintn("permissions: net read write env run ffi sys import");
     io::eprintn("--http-processes=1..64 runs isolated HTTP processes behind a native socket dispatcher");
@@ -436,6 +436,7 @@ extern fn CInt bkr_process_supervise(ZString* argv, CInt count);
 fn int main(String[] argv) {
     defer close_sqlite();
     if (argv.len >= 2 && argv[1] == "fmt") return fmt::run(argv[2..]);
+    if (argv.len >= 2 && argv[1] == "types") return types_main(argv[2..]);
     bool browser_check = browser_check_requested(argv);
     if (argv.len == 3 && argv[1] == "check" && !browser_check) {
         init_perms();

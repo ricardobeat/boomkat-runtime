@@ -10,7 +10,7 @@ export function createCards({ q }: Store, access: Access) {
 		if (
 			q(
 				"SELECT count(*) AS n FROM cards c JOIN lists l ON l.id=c.list_id WHERE l.board_id=?",
-			).get(list.board_id).n >= 1000
+			).get<{ n: number }>(list.board_id)!.n >= 1000
 		)
 			fail(400, "A board can have up to 1000 cards");
 		return Number(
@@ -37,15 +37,16 @@ export function createCards({ q }: Store, access: Access) {
 			fail(400, "Cards must stay on the same board");
 		const title =
 			input.title === undefined
-				? card.title
-				: field(input.title, "Card title", 200);
+			? card.title
+			: field(input.title, "Card title", 200);
 		const description =
 			input.description === undefined ? card.description : input.description;
 		if (typeof description !== "string" || description.length > 8000)
 			fail(400, "Description can contain up to 8000 characters");
 		const color = input.color === undefined ? card.color : input.color;
-		if (!["none", "mint", "peach", "lavender", "sky"].includes(color))
-			fail(400, "Invalid card color");
+		if (typeof color !== "string" ||
+			!["none", "mint", "peach", "lavender", "sky"].includes(color))
+				fail(400, "Invalid card color");
 		q(
 			"UPDATE cards SET title=?,description=?,color=?,list_id=?,updated=? WHERE id=?",
 		).run(title, description, color, listId, Date.now(), cardId);

@@ -4,6 +4,7 @@ import { createAuthLimiter } from "../../lib/rate-limit.ts";
 import type { Store } from "../../lib/sqlite.ts";
 import type { Crypto } from "../platform.ts";
 import type { Boards } from "./boards.ts";
+import type { User } from "../../types.ts";
 
 export interface Session {
 	user_id: number;
@@ -59,11 +60,11 @@ export async function createAccounts(
 			const boardId = boards.makeBoard(teamId, "Getting started");
 			const list = q(
 				"SELECT id FROM lists WHERE board_id=? ORDER BY position LIMIT 1",
-			).get(boardId);
+			).get<{ id: number }>(boardId);
 			q(
 				"INSERT INTO cards(list_id,title,description,color,created_by,created,updated) VALUES(?,?,?,?,?,?,?)",
 			).run(
-				list.id,
+				list!.id,
 				"Welcome to Taskboard",
 				"Add cards, move them between lists, and attach images. Create a team to share your next project.",
 				"mint",
@@ -84,7 +85,7 @@ export async function createAccounts(
 		)
 			fail(400, "Invalid password");
 		limitAuth(address);
-		const user = q("SELECT * FROM users WHERE email=?").get(address);
+		const user = q("SELECT * FROM users WHERE email=?").get<User & { password_hash: string }>(address);
 		const ok = await verifyPassword(
 			input.password,
 			user ? user.password_hash : dummyHash,
@@ -99,7 +100,7 @@ export async function createAccounts(
 	function authenticate(token: string): Session {
 		const row = q(
 			"SELECT s.user_id,s.csrf,s.token_hash,u.name,u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?",
-		).get(hex(sha256(token)), Date.now());
+		).get<Session>(hex(sha256(token)), Date.now());
 		if (!row) fail(401, "Your session expired. Please sign in again");
 		return row;
 	}

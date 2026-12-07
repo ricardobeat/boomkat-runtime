@@ -496,6 +496,14 @@ and bare imports must be in the import map, read from an HTML page's
 `<script type="importmap">` or a JSON file. That includes the
 `<jsxImportSource>/jsx-runtime` import JSX compiles to. It exits 1 on problems.
 
+`bkr types [dir]` writes `bkr.d.ts`, type declarations for every built-in
+module, so `tsc` and editors know `http`, `sqlite`, `args` and the rest. Use
+it with a `tsconfig.json` that includes the file, sets `"lib": ["ESNext",
+"DOM", "DOM.Iterable"]` (Request, Response, URL and WebSocket are the web
+classes; `Symbol.dispose` needs ESNext) and `"allowImportingTsExtensions":
+true`. Re-run it after upgrading bkr. `tests/types.test.js` keeps the
+declarations in step with the modules' exports.
+
 `bkr test` runs test files; see [Testing](#testing).
 
 Regression checks:

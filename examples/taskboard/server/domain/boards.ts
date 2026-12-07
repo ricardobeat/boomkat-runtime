@@ -2,6 +2,7 @@ import { createBoardSnapshots } from "./board-snapshots.ts";
 import { field, id } from "../../lib/validation.ts";
 import type { Store } from "../../lib/sqlite.ts";
 import type { Access } from "./access.ts";
+import type { Card, Image, List } from "../../types.ts";
 
 export function createBoards(
 	{ db, q }: Store,
@@ -46,15 +47,15 @@ export function createBoards(
 		const board = access.boardAccess(boardId, userId);
 		return {
 			board,
-			lists: q("SELECT * FROM lists WHERE board_id=? ORDER BY position,id").all(
+			lists: q("SELECT * FROM lists WHERE board_id=? ORDER BY position,id").all<List>(
 				boardId,
 			),
 			cards: q(
 				"SELECT c.* FROM cards c JOIN lists l ON l.id=c.list_id WHERE l.board_id=? ORDER BY c.id",
-			).all(boardId),
+			).all<Card>(boardId),
 			images: q(
 				"SELECT i.id,i.card_id,i.name,i.mime,i.size FROM images i JOIN cards c ON c.id=i.card_id JOIN lists l ON l.id=c.list_id WHERE l.board_id=? ORDER BY i.id",
-			).all(boardId),
+			).all<Image>(boardId),
 		};
 	}
 	function getJSON(boardId: number, userId: number): string {
