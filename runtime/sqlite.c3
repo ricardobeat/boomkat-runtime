@@ -380,16 +380,16 @@ fn bool sql_attach_allowed(ZString name) {
     String path = name.str_view();
     if (!path.len || path == ":memory:") return true;
     if (path.starts_with("file:")) return false;
-    bool ok = true;
     @pool() {
         String target = absolute(path);
         String[] suffixes = { "", "-journal", "-wal", "-shm" };
+        // Stop at the first refusal, so an interactive user is asked once.
         foreach (suffix : suffixes) {
             String file = string::tformat("%s%s", target, suffix);
-            if (!check_path_location(READ, file) || !check_path_location(WRITE, file)) ok = false;
+            if (!check_path_location(READ, file) || !check_path_location(WRITE, file)) return false;
         }
     };
-    return ok;
+    return true;
 }
 
 // File access is limited to permitted paths; SQL must not change temporary

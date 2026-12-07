@@ -35,6 +35,11 @@ throws(() => Object.getOwnPropertyDescriptor(Database.prototype,"inTransaction")
     m.close();
 }
 
+{
+    const b = new Database();
+    for (const bad of [undefined, "", 42, "file:x.db"]) throws(() => b.backup(bad), "backup accepted " + String(bad));
+    b.close();
+}
 // RETURNING reads back generated keys on ordinary tables.
 {
     const r = new Database();

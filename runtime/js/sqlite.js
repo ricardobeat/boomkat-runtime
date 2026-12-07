@@ -89,8 +89,8 @@ export class Database {
     // A consistent, compacted copy of the database. The target must not exist
     // and needs read and write permission, like the database itself.
     backup(path) {
-        const target = String(path);
-        if (!target || target.startsWith("file:")) throw new TypeError("backup needs a file path");
+        if (typeof path !== "string" || path === "" || path.startsWith("file:")) throw new TypeError("backup needs a file path");
+        const target = path;
         this.exec("VACUUM INTO '" + target.replaceAll("'", "''") + "'");
     }
     [Symbol.dispose]() { this.close(); }
