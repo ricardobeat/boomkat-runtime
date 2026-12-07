@@ -17,6 +17,8 @@ struct Tok {
     bool sp;
     // A `)` that closes an if/while/for/with header.
     bool closes_control;
+    // A `}` that closes an object literal rather than a block.
+    bool closes_object;
 }
 
 struct Frame {
@@ -194,19 +196,30 @@ fn bool Tok.is(&self, String s, String text) => self.kind == PUNCT && self.text(
 fn bool Tok.is_comment(&self) => self.kind == LINE_COMMENT || self.kind == BLOCK_COMMENT;
 
 // Whether an expression may start after `prev`: decides `/` (regex or division)
-// and `<` (JSX or less-than). After a control header's `)` a statement starts.
-// After `}` it depends on whether the brace ended a block or an object
-// literal, which the lexer can't tell: a `/` that begins a new line is taken
-// as a regex starting a statement.
-fn bool expr_may_start(Tok* prev, String s, bool line_start = false) {
+// and `<` (JSX or less-than). After a control header's `)` or a block's `}`
+// a statement starts; after an object literal's `}` an operator follows.
+fn bool expr_may_start(Tok* prev, String s) {
     if (!prev) return true;
     String t = prev.text(s);
     switch (prev.kind) {
         case PUNCT:
             if (t == ")") return prev.closes_control;
-            if (t == "}") return line_start;
+            if (t == "}") return !prev.closes_object;
             return !one_of(t, { "]", "++", "--" });
         case WORD: return one_of(t, EXPR_KEYWORDS);
+        default: return false;
+    }
+}
+
+// Whether a `{` after `prev` opens an object literal: it does where an
+// expression is expected (after `=`, `(`, `,`, `:`, `return` ...), and opens
+// a block after `)`, `=>`, `;`, braces, `else`, `do`, or a class/name.
+fn bool opens_object(Tok* prev, String s) {
+    if (!prev) return false;
+    String t = prev.text(s);
+    switch (prev.kind) {
+        case PUNCT: return !one_of(t, { ")", ";", "{", "}", "=>", "]", "++", "--" });
+        case WORD: return one_of(t, EXPR_KEYWORDS) && !one_of(t, { "else", "do" });
         default: return false;
     }
 }
@@ -227,6 +240,9 @@ fn List{Tok} lex(String s, bool jsx) {
     // For each open `(`: whether it opened a control header.
     List{bool} parens;
     parens.tinit();
+    // For each open `{`: whether it opened an object literal.
+    List{bool} braces;
+    braces.tinit();
     while (true) {
         Tok* prev = prev_at < 0 ? null : &toks[(sz)prev_at];
         Tok t;
@@ -267,7 +283,7 @@ fn List{Tok} lex(String s, bool jsx) {
             case is_word_char(c):
                 t.kind = WORD;
                 while (i < s.len && is_word_char(s[i])) i++;
-            case c == '/' && expr_may_start(prev, s, t.nl > 0):
+            case c == '/' && expr_may_start(prev, s):
                 t.kind = REGEX;
                 i = skip_regex(s, i);
             case jsx && c == '<' && (is_letter(next) || next == '>') && expr_may_start(prev, s) && !looks_like_type_params(s, i):
@@ -291,6 +307,10 @@ fn List{Tok} lex(String s, bool jsx) {
             parens.push(prev && prev.kind == WORD && one_of(prev.text(s), { "if", "while", "for", "with" }));
         } else if (t.kind == PUNCT && t.end - t.start == 1 && c == ')') {
             t.closes_control = parens.len() ? parens.pop()!! : false;
+        } else if (t.kind == PUNCT && t.end - t.start == 1 && c == '{') {
+            braces.push(opens_object(prev, s));
+        } else if (t.kind == PUNCT && t.end - t.start == 1 && c == '}') {
+            t.closes_object = braces.len() ? braces.pop()!! : false;
         }
         toks.push(t);
         if (!t.is_comment()) prev_at = (sz)toks.len() - 1;

@@ -30,3 +30,14 @@ test("regexes after blocks and control headers are left alone", async () => {
     const src = "function f() {\n}\n/( a)=b/.test(s)\nif (x) /a[ b]=c/.test(y)\nconst r = (a + b) / 2\n";
     assertEquals(await fmt("a.js", src), src);
 });
+
+test("division after an object literal stays division", async () => {
+    // As division, the parenthesised operand is respaced; as a regex it would not be.
+    const out = await fmt("b.js", "const o = {a: 1}\n/( b)/ 2\nconst p = x ? {} : {}\n/( c)\n");
+    assertEquals(out, "const o = { a: 1 }\n/(b)/ 2\nconst p = x ? {} : {}\n/(c)\n");
+});
+
+test("blocks before a regex statement", async () => {
+    const src = "if (a) {\n}\n/x( y)/.test(s)\nclass A {\n}\n/=( b)/.exec(t)\nconst f = () => {\n}\n/a b/.test(u)\n";
+    assertEquals(await fmt("c.js", src), src);
+});
