@@ -44,16 +44,17 @@ built-in or an error, and remote imports are not supported.
 
 | module | surface |
 |---|---|
-| `http` | `serve({ port, hostname, tls, routes, fetch, error, onListen })` -> `{ port, finished, stop(force) }`; `upgradeWebSocket(req)` |
+| `http` | `serve({ port, hostname, tls, routes, middleware, fetch, error, onListen })` -> `{ port, finished, stop(force), requestIP(req) }`; `upgradeWebSocket(req)`; `getCookie`, `setCookie`, `deleteCookie`, `serializeCookie` |
 | `net` | `connect({ hostname, port, tls })`, `listen({ hostname, port })`, `resolve(host)`; connections expose `read`, `write`, `closeWrite`, `close`, `readable`, `writable` |
 | `file` | `body`, `read`, `readText`, `write`, `writeText`, `open`, `stat`, `list`, `mkdir`, `remove`, `rename`, `copy`, `exists` |
 | `process` | `args`, `pid`, `execPath`, `exit`, `env`, `stdin`/`stdout`/`stderr`, `spawn`, `run` |
 | `path` | `join`, `resolve`, `relative`, `dirname`, `basename`, `extname`, `parse`, `format`, `toFileUrl`, `fromFileUrl` |
 | `permissions` | `query`, `request`, `revoke` |
-| `sqlite` (optional) | `Database`, `Statement`, `version`; synchronous prepared statements and transactions |
+| `sqlite` (optional) | `Database`, `Statement`, `version`; synchronous prepared statements, transactions (`.deferred`/`.immediate`/`.exclusive`) and `db.backup(path)` |
 | `crypto` | `randomBytes`, `sha256`, `hex`, `timingSafeEqual`, async `hashPassword` / `verifyPassword`, `subtle` |
 | `typescript` | `transpile(source, options)`, `transpileWithMap(source, options)`; native TS type erasure and JSX lowering to JavaScript source, with source maps |
 | `test` | `test`, `describe`, hooks and assertions for `bkr test` |
+| `args` | `parse(argv, spec)` -> `{ values, positionals }`, `help(spec)`, `ArgsError` |
 
 HTTP servers implement `Symbol.asyncDispose`: inside an async scope,
 `await using server = serve(options)` calls and awaits `server.stop()` at scope exit.
