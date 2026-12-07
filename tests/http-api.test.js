@@ -71,6 +71,18 @@ test("middleware wraps routes, directories and the fallback in order", async () 
     } finally {
         await remove(dir, { recursive: true });
     }
+    // A route set to false falls through to fetch, which middleware wraps once.
+    let calls = 0;
+    await withServer({
+        middleware: [(req, next) => (calls++, next())],
+        routes: { "/off": false, "/on": () => new Response("on") },
+        fetch: () => new Response("fallback"),
+    }, async (base) => {
+        assertEquals(await (await fetch(base + "/off")).text(), "fallback");
+        assertEquals(calls, 1);
+        await (await fetch(base + "/on")).text();
+        assertEquals(calls, 2);
+    });
     assertThrows(() => serve({ port: 0, middleware: [1], fetch: () => new Response("") }), TypeError);
     assertThrows(() => serve({ port: 0, middleware: () => {}, fetch: () => new Response("") }), TypeError);
 });
@@ -83,6 +95,7 @@ test("directory routes add configured headers to every file response", async () 
     try {
         await withServer({
             routes: {
+                "/c/*": { dir, headers: [["set-cookie", "a=1"], ["set-cookie", "b=2"]] },
                 "/d/*": {
                     dir, transpile: true,
                     headers: { "cache-control": "max-age=60", "content-type": "text/plain", "x-frame-options": "DENY" },
@@ -104,6 +117,9 @@ test("directory routes add configured headers to every file response", async () 
             res = await fetch(base + "/d/mod.js.map");
             await res.text();
             assertEquals(res.headers.get("x-frame-options"), "DENY");
+            res = await fetch(base + "/c/page.html");
+            await res.text();
+            assertEquals(res.headers.getSetCookie(), ["a=1", "b=2"]);
             res = await fetch(base + "/d/missing.txt");
             assertEquals([res.status, res.headers.get("cache-control")], [404, null]);
         });

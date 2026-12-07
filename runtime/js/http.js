@@ -101,7 +101,11 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps, extra) {
     const load = sourceLoader(mode);
     // Route-level headers (cache-control, CSP...) go on every file response;
     // content-type and etag are always the route's own.
-    const headers = (own) => ({ ...extra, ...own });
+    const headers = (own) => {
+        const out = new Headers(extra);
+        for (const [name, value] of Object.entries(own)) out.set(name, value);
+        return out;
+    };
     const notModified = (etag) => new Response(null, { status: 304, headers: headers({ etag }) });
     return async function directory(req) {
         let pathname;
@@ -165,11 +169,13 @@ function compileDirectory(compiled, path, value, middleware) {
     const sourceMaps = value.sourceMaps === undefined ? "linked" : value.sourceMaps;
     if (sourceMaps !== "linked" && sourceMaps !== "inline" && sourceMaps !== false)
         throw new TypeError(`directory route ${path}: sourceMaps must be "linked", "inline" or false`);
-    let extra = {};
+    let extra = [];
     if (value.headers !== undefined) {
         if (!value.headers || typeof value.headers !== "object")
-            throw new TypeError(`directory route ${path}: headers must be an object or Headers`);
-        extra = Object.fromEntries(new Headers(value.headers));
+            throw new TypeError(`directory route ${path}: headers must be an object, an array of pairs or Headers`);
+        // Pairs, not an object: repeated headers such as set-cookie stay separate.
+        const parsed = new Headers(value.headers);
+        extra = [...parsed];
     }
     const handler = middleware(directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps, extra));
     for (const method of ["GET", "HEAD"]) compiled.push({ path, method, handler, params: [] });
@@ -234,7 +240,7 @@ function compileRoutes(routes, fallback, middleware) {
             }
         }
         if (value === false) {
-            add("*", fallback); // fallback is already wrapped
+            compiled.push({ path, method: "*", handler: fallback, params }); // already wrapped by serve()
         } else if (typeof value === "function" || value instanceof Response) {
             add("*", value);
         } else if (value && typeof value === "object" && !Array.isArray(value) && value.dir !== undefined) {
