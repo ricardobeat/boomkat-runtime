@@ -17,11 +17,12 @@
     "../boomkat/src/native_stack.c",
     "../boomkat/src/sysmem.c"
   ],
-  // Homebrew's linked OpenSSL archives require macOS 26; scripts/build_uws.sh
-  // reads this for the native shim. Per-platform linking (the C++ runtime,
+  // The oldest macOS the binary supports; scripts/build_uws.sh reads this for
+  // the native shim. OpenSSL is linked dynamically, so the installed Homebrew
+  // build only has to match the machine it runs on. Per-platform linking (the C++ runtime,
   // OpenSSL, the shim archive) lives in vendor/uws.c3l/manifest.json, so
   // the same targets build on macOS and Linux.
-  "macos-min-version": "26.0",
+  "macos-min-version": "15.0",
   "cflags": "-O2",
   "c-include-dirs": [
     "../boomkat/vendor/dtoa",

@@ -15,9 +15,9 @@ c3c build
 ./out/bkr --allow-net hello.js
 ```
 
-The current Homebrew OpenSSL archives require macOS 26+. `project.json`
-sets that deployment target for C3 and C sources; `scripts/build_uws.sh`
-uses the same target for the native shim. After changing the target, rebuild
+Builds target macOS 15 and later. `project.json` sets that deployment target
+for C3 and C sources; `scripts/build_uws.sh` uses the same target for the
+native shim. OpenSSL comes from Homebrew and is linked dynamically. After changing the target, rebuild
 the shim with `bash scripts/build_uws.sh` before building the runtime.
 
 On Linux, install `c3c`, a C/C++ compiler, and the OpenSSL, zlib and (optionally,
