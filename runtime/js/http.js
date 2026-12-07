@@ -71,8 +71,6 @@ function isNotModified(req, etag) {
     return match !== null && match.split(",").some((tag) => tag.trim() === etag);
 }
 
-const notModified = (etag) => new Response(null, { status: 304, headers: { etag } });
-
 // Transpiled sources are kept per path and re-used until the file's mtime or
 // size changes, so a request costs one stat instead of a read and a parse.
 function sourceLoader(mode) {
@@ -98,9 +96,13 @@ function sourceLoader(mode) {
     };
 }
 
-function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
+function directoryHandler(dir, prefix, transpileOn, sourceMaps, extra) {
     const mode = transpileOn ? sourceMaps : false;
     const load = sourceLoader(mode);
+    // Route-level headers (cache-control, CSP...) go on every file response;
+    // content-type and etag are always the route's own.
+    const headers = (own) => ({ ...extra, ...own });
+    const notModified = (etag) => new Response(null, { status: 304, headers: headers({ etag }) });
     return async function directory(req) {
         let pathname;
         try { pathname = new URL(req.url).pathname; } catch { return new Response("Bad Request", { status: 400 }); }
@@ -114,7 +116,7 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
                     if (entry.map !== null) {
                         if (isNotModified(req, entry.etag)) return notModified(entry.etag);
                         return new Response(entry.map, {
-                            headers: { "content-type": "application/json; charset=utf-8", etag: entry.etag },
+                            headers: headers({ "content-type": "application/json; charset=utf-8", etag: entry.etag }),
                         });
                     }
                 }
@@ -128,12 +130,12 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
                     ? entry.code
                     : entry.code + "\n//# sourceMappingURL=" + pathname + ".map";
                 return new Response(body, {
-                    headers: { "content-type": "text/javascript; charset=utf-8", etag: entry.etag },
+                    headers: headers({ "content-type": "text/javascript; charset=utf-8", etag: entry.etag }),
                 });
             }
             if (isNotModified(req, etagOf(found.info))) return notModified(etagOf(found.info));
             return new Response(fileBody(found.path), {
-                headers: { "content-type": mimeType(found.rel), etag: etagOf(found.info) },
+                headers: headers({ "content-type": mimeType(found.rel), etag: etagOf(found.info) }),
             });
         } catch (error) {
             if (error && error.code === "PERMISSION_DENIED") return new Response("Forbidden", { status: 403 });
@@ -143,7 +145,7 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps) {
     };
 }
 
-// A route value { dir, transpile, sourceMaps } serves a directory. The path
+// A route value { dir, transpile, sourceMaps, headers } serves a directory. The path
 // must end in /*; GET and HEAD are registered, and the bare prefix redirects
 // to the trailing-slash form.
 function compileDirectory(compiled, path, value) {
@@ -152,7 +154,7 @@ function compileDirectory(compiled, path, value) {
     if (prefix.includes(":") || prefix.includes("*"))
         throw new TypeError(`directory route ${path} cannot have parameters or wildcards in its prefix`);
     for (const key of Object.keys(value))
-        if (key !== "dir" && key !== "transpile" && key !== "sourceMaps")
+        if (key !== "dir" && key !== "transpile" && key !== "sourceMaps" && key !== "headers")
             throw new TypeError(`unsupported directory route option ${key}`);
     if (typeof value.dir !== "string" || value.dir === "")
         throw new TypeError(`directory route ${path} needs a dir`);
@@ -163,7 +165,13 @@ function compileDirectory(compiled, path, value) {
     const sourceMaps = value.sourceMaps === undefined ? "linked" : value.sourceMaps;
     if (sourceMaps !== "linked" && sourceMaps !== "inline" && sourceMaps !== false)
         throw new TypeError(`directory route ${path}: sourceMaps must be "linked", "inline" or false`);
-    const handler = directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps);
+    let extra = {};
+    if (value.headers !== undefined) {
+        if (!value.headers || typeof value.headers !== "object")
+            throw new TypeError(`directory route ${path}: headers must be an object or Headers`);
+        extra = Object.fromEntries(new Headers(value.headers));
+    }
+    const handler = directoryHandler(value.dir, prefix, value.transpile === true, sourceMaps, extra);
     for (const method of ["GET", "HEAD"]) compiled.push({ path, method, handler, params: [] });
     if (prefix !== "") {
         const redirect = () => new Response(null, { status: 308, headers: { location: prefix + "/" } });
