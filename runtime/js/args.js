@@ -71,6 +71,15 @@ export function parse(argv, spec, { strict = true } = {}) {
         if (o.multiple) (values[o.key] ||= []).push(value);
         else values[o.key] = value;
     };
+    // The next argument as a value, unless it is another option: --name=-x
+    // passes a value that starts with a dash. Negative numbers are values.
+    const next = (i, o, label) => {
+        const value = i + 1 < argv.length ? String(argv[i + 1]) : undefined;
+        if (value === undefined || (value.startsWith("-") && value !== "-" && !(o.type === "number" && /^-\d/.test(value))))
+            throw new ArgsError(`${label} needs a value`);
+        return value;
+    };
+    const digitShorts = [...shorts.keys()].some((k) => /\d/.test(k));
     const unknown = (arg) => {
         if (strict) throw new ArgsError(`unknown option ${arg}`);
         positionals.push(arg);
@@ -99,22 +108,21 @@ export function parse(argv, spec, { strict = true } = {}) {
                 continue;
             }
             if (eq >= 0) set(o, convert(o, arg.slice(eq + 1)));
-            else if (i + 1 < argv.length) set(o, convert(o, String(argv[++i])));
-            else throw new ArgsError(`--${o.flag} needs a value`);
+            else set(o, convert(o, next(i++, o, `--${o.flag}`)));
             continue;
         }
-        if (arg.startsWith("-") && arg.length > 1 && !/^-\d/.test(arg)) {
+        // "-5" is a positional number unless the spec declares digit shorts.
+        if (arg.startsWith("-") && arg.length > 1 && (digitShorts || !/^-\d/.test(arg))) {
             // -abc: booleans may be grouped; a value-taking short ends the group.
             const body = arg.slice(1);
             for (let j = 0; j < body.length; j++) {
                 const o = shorts.get(body[j]);
-                if (!o) { unknown("-" + body[j]); break; }
+                if (!o) { unknown(strict ? "-" + body[j] : "-" + body.slice(j)); break; }
                 if (o.type === "boolean") { set(o, true); continue; }
                 let rest = body.slice(j + 1);
                 if (rest.startsWith("=")) rest = rest.slice(1);
                 if (rest) set(o, convert(o, rest));
-                else if (i + 1 < argv.length) set(o, convert(o, String(argv[++i])));
-                else throw new ArgsError(`-${o.short} needs a value`);
+                else set(o, convert(o, next(i++, o, `-${o.short}`)));
                 break;
             }
             continue;

@@ -50,6 +50,18 @@ test("errors explain what went wrong", () => {
     assertEquals(parse(["--nope", "x"], spec, { strict: false }).positionals, ["--nope", "x"]);
 });
 
+test("values, digit shorts and lenient groups", () => {
+    assertThrows(() => parse(["--host", "--verbose"], spec), ArgsError, "--host needs a value");
+    assertThrows(() => parse(["-t", "-v"], spec), ArgsError, "-t needs a value");
+    assertEquals(parse(["--host=-x", "--host", "-"], spec).values.host, "-");
+    assertEquals(parse(["--port", "-8"], spec).values.port, -8);
+    assertEquals(parse(["-1"], { one: { type: "boolean", short: "1" } }).values.one, true);
+    assertEquals(parse(["-xv"], spec, { strict: false }).positionals, ["-xv"]);
+    assertEquals(parse(["-vx"], spec, { strict: false }), {
+        values: { port: 8080, verbose: true, quiet: false, dryRun: false }, positionals: ["-x"],
+    });
+});
+
 test("invalid specs are rejected", () => {
     assertThrows(() => parse([], { a: "date" }), TypeError);
     assertThrows(() => parse([], { a: { type: "string", short: "ab" } }), TypeError);
