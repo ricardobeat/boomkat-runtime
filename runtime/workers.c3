@@ -10,6 +10,7 @@ import std::thread;
 import std::collections::map;
 import std::io;
 import std::os::posix;
+import uws;
 
 const usz WORKER_QUEUE_BYTES   = 64 * 1024 * 1024;
 const usz WORKER_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -32,7 +33,6 @@ fn void worker_release_slot() {
         count = mem::@atomic_load(g_worker_live);
     }
 }
-
 
 struct WorkerPacket {
     WorkerPacket* next;
@@ -162,7 +162,7 @@ fn void worker_deliver_parent(void* arg) {
 fn void worker_arm_parent(WorkerThread* w) {
     if (w.outbox_armed) return;
     w.outbox_armed = true;
-    uws_loop_defer(w.parent_loop, &worker_deliver_parent, w);
+    uws::loop_defer(w.parent_loop, &worker_deliver_parent, w);
 }
 
 fn void worker_report_error(String message) {
@@ -202,7 +202,7 @@ fn void worker_request_stop(WorkerThread* w) {
         if (w.stopping || w.finished) return;
         w.stopping = true;
         if (w.runtime) w.runtime.request_interrupt();
-        if (w.loop) uws_loop_defer(w.loop, &worker_stop_deferred, w);
+        if (w.loop) uws::loop_defer(w.loop, &worker_stop_deferred, w);
     };
 }
 
@@ -211,7 +211,7 @@ fn void worker_stop_deferred(void* arg) => worker_stop();
 fn void worker_http_poll_idle(void* arg) {
     if (g_runtime.closing) return;
     foreach (server : g_runtime.servers) {
-        if (!uws_app_pool_idle(server.app)) {
+        if (!uws::app_pool_idle(server.app)) {
             (void)timer_start(1, &worker_http_poll_idle, null);
             return;
         }
@@ -223,7 +223,7 @@ fn void worker_http_drain(void* arg) {
     if (g_runtime.closing) return;
     foreach (server : g_runtime.servers) {
         server.stopped = true;
-        uws_app_stop(server.app, 0);
+        uws::app_stop(server.app, 0);
     }
     worker_http_poll_idle(null);
 }
@@ -232,7 +232,7 @@ fn void worker_request_http_drain(WorkerThread* w) {
     w.lock.@in_lock() {
         if (w.stopping || w.finished) return;
         if (w.loop) {
-            uws_loop_defer(w.loop, &worker_http_drain, w);
+            uws::loop_defer(w.loop, &worker_http_drain, w);
         } else {
             w.stopping = true;
         } // no request has reached an unbooted worker
@@ -248,7 +248,7 @@ fn void worker_stop() {
     };
     // Resource callbacks can still hold native cursors into these tables.
     // Tear them down on a later turn, after the current callback unwinds.
-    uws_loop_defer(g_runtime.loop, &worker_shutdown_resources, null);
+    uws::loop_defer(g_runtime.loop, &worker_shutdown_resources, null);
 }
 
 fn void worker_shutdown_resources(void* arg) {
@@ -327,7 +327,7 @@ fn int worker_thread_main(void* arg) {
                 stopping = w.stopping;
                 if (w.inbox_head && !stopping) {
                     w.inbox_armed = true;
-                    uws_loop_defer(w.loop, &worker_deliver_child, w);
+                    uws::loop_defer(w.loop, &worker_deliver_child, w);
                 }
             };
             if (stopping) {
@@ -358,7 +358,7 @@ fn int worker_thread_main(void* arg) {
                     worker_stop();
                 }
             }
-            uws_loop_run();
+            uws::loop_run();
         }
         stop_watchdog();
         w.lock.@in_lock() {
@@ -549,7 +549,7 @@ fn void js_worker_send(JsCtx ctx, void* user) {
             w.inbox_bytes += p.bytes;
             if (w.loop && !w.inbox_armed) {
                 w.inbox_armed = true;
-                uws_loop_defer(w.loop, &worker_deliver_child, w);
+                uws::loop_defer(w.loop, &worker_deliver_child, w);
             }
         } else {
             worker_append(&w.outbox_head, &w.outbox_tail, p);
@@ -566,7 +566,7 @@ fn void js_worker_terminate(JsCtx ctx, void* user) {
 fn void js_worker_close(JsCtx ctx, void* user) {
     if (!g_runtime.worker) return;
     // Self-close finishes the current task; parent termination additionally interrupts JS.
-    uws_loop_defer(g_runtime.loop, &worker_stop_deferred, g_runtime.worker);
+    uws::loop_defer(g_runtime.loop, &worker_stop_deferred, g_runtime.worker);
 }
 
 fn void js_worker_is_worker(JsCtx ctx, void* user) => ctx.ret_bool(g_runtime.worker != null);
@@ -684,9 +684,6 @@ const Native[] WORKER_NATIVES = {
     { "workerDetach", &js_worker_detach, 1 },
 };
 
-extern fn void uws_app_free(UwsApp* app);
-extern fn void us_socket_context_free(CInt ssl, UsContext* ctx);
-
 fn void stop_worker_resources() {
     @pool() {
         ulong[] ids = g_runtime.workers.keys(tmem);
@@ -710,7 +707,7 @@ fn void stop_worker_resources() {
     g_runtime.immediate_ids.clear();
     foreach (server : g_runtime.servers) {
         server.stopped = true;
-        uws_app_stop(server.app, 1);
+        uws::app_stop(server.app, 1);
     }
     for (sz i = 0; i < g_runtime.res.len(); i++) {
         Res* res = g_runtime.res[i];
@@ -730,7 +727,7 @@ fn void worker_free_static(Static* response) {
 
 fn void free_worker_resources() {
     foreach (server : g_runtime.servers) {
-        uws_app_free(server.app);
+        uws::app_free(server.app);
         @pool() {
             String[] paths = server.statics.keys(tmem);
             foreach (key : paths) {
@@ -768,7 +765,7 @@ fn void free_worker_resources() {
     g_runtime.res.free();
     g_runtime.res_free.free();
     for (CInt ssl = 0; ssl < 2; ssl++) {
-        if (g_runtime.client_ctx[ssl]) us_socket_context_free(ssl, g_runtime.client_ctx[ssl]);
+        if (g_runtime.client_ctx[ssl]) uws::socket_context_free(ssl, g_runtime.client_ctx[ssl]);
     }
     g_runtime.timer_heap.free();
     g_runtime.timer_ids.free();

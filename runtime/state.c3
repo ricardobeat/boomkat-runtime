@@ -7,6 +7,7 @@ import boomkat::hobject;
 import std::thread;
 import std::collections::list;
 import std::collections::map;
+import uws;
 
 struct RuntimeState {
     List{String} args;

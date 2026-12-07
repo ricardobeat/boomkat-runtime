@@ -5,83 +5,23 @@ import boomkat;
 import std::io;
 import std::collections::list;
 import libc;
-
-typedef UsSocket = void;
-alias SockCb = fn UsSocket*(UsSocket*);
-alias OpenCb = fn UsSocket*(UsSocket*, CInt, char*, CInt);
-alias CloseCb = fn UsSocket*(UsSocket*, CInt, void*);
-alias DataCb = fn UsSocket*(UsSocket*, char*, CInt);
-alias ErrCb = fn UsSocket*(UsSocket*, CInt);
-typedef UsListenSocket = void;
-typedef UsContext = void;
-
-struct UsContextOptions {
-    ZString key_file_name;
-    ZString cert_file_name;
-    ZString passphrase;
-    ZString dh_params_file_name;
-    ZString ca_file_name;
-    ZString ssl_ciphers;
-    CInt ssl_prefer_low_memory_usage;
-}
-
-extern fn UsContext* us_create_socket_context(CInt ssl, void* loop, CInt ext_size, UsContextOptions options);
-extern fn void* us_socket_context_ext(CInt ssl, UsContext* ctx);
-extern fn void* us_socket_context_get_native_handle(CInt ssl, UsContext* ctx);
-extern fn void us_socket_context_on_open(CInt ssl, UsContext* ctx, OpenCb cb);
-extern fn void us_socket_context_on_close(CInt ssl, UsContext* ctx, CloseCb cb);
-extern fn void us_socket_context_on_data(CInt ssl, UsContext* ctx, DataCb cb);
-extern fn void us_socket_context_on_writable(CInt ssl, UsContext* ctx, SockCb cb);
-extern fn void us_socket_context_on_timeout(CInt ssl, UsContext* ctx, SockCb cb);
-extern fn void us_socket_context_on_end(CInt ssl, UsContext* ctx, SockCb cb);
-extern fn void us_socket_context_on_connect_error(CInt ssl, UsContext* ctx, ErrCb cb);
-extern fn UsListenSocket* us_socket_context_listen(
-    CInt ssl,
-    UsContext* ctx,
-    ZString host,
-    CInt port,
-    CInt options,
-    CInt ext_size
-);
-extern fn UsSocket* us_socket_context_connect(
-    CInt ssl,
-    UsContext* ctx,
-    ZString host,
-    CInt port,
-    ZString source,
-    CInt options,
-    CInt ext_size
-);
-extern fn void us_listen_socket_close(CInt ssl, UsListenSocket* ls);
-extern fn CInt us_socket_write(CInt ssl, UsSocket* s, char* data, CInt len, CInt more);
-extern fn void* us_socket_ext(CInt ssl, UsSocket* s);
-extern fn UsContext* us_socket_context(CInt ssl, UsSocket* s);
-extern fn void us_socket_shutdown(CInt ssl, UsSocket* s);
-extern fn CInt us_socket_is_shut_down(CInt ssl, UsSocket* s);
-extern fn UsSocket* us_socket_close(CInt ssl, UsSocket* s, CInt code, void* reason);
-extern fn CInt us_socket_local_port(CInt ssl, UsSocket* s);
-extern fn CInt us_socket_remote_port(CInt ssl, UsSocket* s);
-extern fn void us_socket_remote_address(CInt ssl, UsSocket* s, char* buf, CInt* len);
-extern fn void* us_socket_get_native_handle(CInt ssl, UsSocket* s);
-extern fn void us_poll_change(void* p, void* loop, CInt events);
-extern fn CInt us_poll_events(void* p);
+import uws;
 
 const CInt POLL_READABLE = 1;
 const CInt POLL_WRITABLE = 2;
 
-
 // ---- socket callbacks, shared by client and accepted sockets ----
 
-fn Res* sock_res(CInt ssl, UsSocket* s) => *(Res**)us_socket_ext(ssl, s);
+fn Res* sock_res(CInt ssl, UsSocket* s) => *(Res**)uws::socket_ext(ssl, s);
 
 macro @callbacks($ssl, UsContext* ctx) {
-    us_socket_context_on_open($ssl, ctx, fn (s, is_client, ip, ip_len) => on_sock_open($ssl, s, is_client));
-    us_socket_context_on_data($ssl, ctx, fn (s, data, len) => on_sock_data($ssl, s, data[:len]));
-    us_socket_context_on_writable($ssl, ctx, fn (s) => on_sock_writable($ssl, s));
-    us_socket_context_on_close($ssl, ctx, fn (s, code, reason) => on_sock_close($ssl, s, code));
-    us_socket_context_on_end($ssl, ctx, fn (s) => on_sock_end($ssl, s));
-    us_socket_context_on_connect_error($ssl, ctx, fn (s, code) => on_sock_connect_error($ssl, s, code));
-    us_socket_context_on_timeout($ssl, ctx, fn (s) => s);
+    uws::socket_context_on_open($ssl, ctx, fn (s, is_client, ip, ip_len) => on_sock_open($ssl, s, is_client));
+    uws::socket_context_on_data($ssl, ctx, fn (s, data, len) => on_sock_data($ssl, s, data[:len]));
+    uws::socket_context_on_writable($ssl, ctx, fn (s) => on_sock_writable($ssl, s));
+    uws::socket_context_on_close($ssl, ctx, fn (s, code, reason) => on_sock_close($ssl, s, code));
+    uws::socket_context_on_end($ssl, ctx, fn (s) => on_sock_end($ssl, s));
+    uws::socket_context_on_connect_error($ssl, ctx, fn (s, code) => on_sock_connect_error($ssl, s, code));
+    uws::socket_context_on_timeout($ssl, ctx, fn (s) => s);
 }
 
 fn UsSocket* on_sock_open(CInt ssl, UsSocket* s, CInt is_client) {
@@ -94,11 +34,11 @@ fn UsSocket* on_sock_open(CInt ssl, UsSocket* s, CInt is_client) {
         if (op) resolve_number(op, r.rid);
         return s;
     }
-    Res* l = *(Res**)us_socket_context_ext(ssl, us_socket_context(ssl, s));
+    Res* l = *(Res**)uws::socket_context_ext(ssl, uws::socket_context(ssl, s));
     Res* r = res_new(SOCKET);
     r.sock = s;
     r.ssl = ssl;
-    *(Res**)us_socket_ext(ssl, s) = r;
+    *(Res**)uws::socket_ext(ssl, s) = r;
     if (l.accept_op) {
         uint op = l.accept_op;
         l.accept_op = 0;
@@ -139,7 +79,7 @@ fn UsSocket* on_sock_end(CInt ssl, UsSocket* s) {
         return s;
     }
     // Both halves done: nothing more can happen on it.
-    if (us_socket_is_shut_down(ssl, s)) return us_socket_close(ssl, s, 0, null);
+    if (uws::socket_is_shut_down(ssl, s)) return uws::socket_close(ssl, s, 0, null);
     return s;
 }
 
@@ -188,13 +128,13 @@ fn UsSocket* on_sock_connect_error(CInt ssl, UsSocket* s, CInt code) {
 fn void Res.pause(&self) {
     if (self.paused || !self.sock) return;
     self.paused = true;
-    us_poll_change(self.sock, g_runtime.loop, us_poll_events(self.sock) & ~POLL_READABLE);
+    uws::poll_change(self.sock, g_runtime.loop, uws::poll_events(self.sock) & ~POLL_READABLE);
 }
 
 fn void Res.resume(&self) {
     if (!self.paused || !self.sock) return;
     self.paused = false;
-    us_poll_change(self.sock, g_runtime.loop, us_poll_events(self.sock) | POLL_READABLE);
+    uws::poll_change(self.sock, g_runtime.loop, uws::poll_events(self.sock) | POLL_READABLE);
 }
 
 // ---- writing ----
@@ -210,7 +150,7 @@ fn void Res.socket_write(&self, uint op, char[] data) {
     }
     usz total = data.len;
     if (!self.outbox.len()) {
-        CInt n = us_socket_write(self.ssl, self.sock, data.ptr, (CInt)data.len, 0);
+        CInt n = uws::socket_write(self.ssl, self.sock, data.ptr, (CInt)data.len, 0);
         if (n == data.len) {
             resolve_number(op, n);
             return;
@@ -226,7 +166,7 @@ fn void Res.socket_write(&self, uint op, char[] data) {
 fn void Res.flush(&self) {
     if (!self.outbox.len() || !self.sock) return;
     char[] pending = self.outbox.array_view();
-    CInt n         = us_socket_write(self.ssl, self.sock, pending.ptr, (CInt)pending.len, 0);
+    CInt n         = uws::socket_write(self.ssl, self.sock, pending.ptr, (CInt)pending.len, 0);
     if (n <= 0) return;
     sz rest = (sz)self.outbox.len() - n;
     mem::move(self.outbox.entries, self.outbox.entries + n, rest);
@@ -348,7 +288,7 @@ fn void start_connect(uint op, String host, String ip, int port, CInt ssl) {
     }
     if (!g_runtime.client_ctx[ssl]) {
         UsContextOptions opts;
-        UsContext* ctx = us_create_socket_context(ssl, g_runtime.loop, 0, opts);
+        UsContext* ctx = uws::create_socket_context(ssl, g_runtime.loop, 0, opts);
         if (ssl) tls_client_init(ctx);
         if (ssl) {
             @callbacks(1, ctx);
@@ -361,14 +301,14 @@ fn void start_connect(uint op, String host, String ip, int port, CInt ssl) {
     r.ssl = ssl;
     r.host = host.copy(mem);
     r.connect_op = op;
-    UsSocket* s = us_socket_context_connect(ssl, g_runtime.client_ctx[ssl], ip.zstr_tcopy(), port, null, 0, (CInt)8);
+    UsSocket* s = uws::socket_context_connect(ssl, g_runtime.client_ctx[ssl], ip.zstr_tcopy(), port, null, 0, (CInt)8);
     if (!s) {
         r.closed = r.gone = true;
         res_release(r);
         reject(op, "ECONNREFUSED", string::tformat("cannot connect to %s", describe(host, port)));
         return;
     }
-    *(Res**)us_socket_ext(ssl, s) = r;
+    *(Res**)uws::socket_ext(ssl, s) = r;
     r.sock = s;
 }
 
@@ -434,12 +374,12 @@ fn void js_listen(JsCtx ctx, void* udata) {
             return;
         }
         UsContextOptions opts;
-        UsContext* uc = us_create_socket_context(0, g_runtime.loop, (CInt)8, opts);
+        UsContext* uc = uws::create_socket_context(0, g_runtime.loop, (CInt)8, opts);
         @callbacks(0, uc);
         Res* l = res_new(LISTENER);
         l.ctx = uc;
-        *(Res**)us_socket_context_ext(0, uc) = l;
-        l.listener = us_socket_context_listen(0, uc, host.zstr_tcopy(), port, 0, (CInt)8);
+        *(Res**)uws::socket_context_ext(0, uc) = l;
+        l.listener = uws::socket_context_listen(0, uc, host.zstr_tcopy(), port, 0, (CInt)8);
         if (!l.listener) {
             l.closed = l.gone = true;
             res_release(l);
@@ -468,7 +408,7 @@ fn void js_accept(JsCtx ctx, void* udata) {
 fn void js_close_write(JsCtx ctx, void* udata) {
     Res* r = ctx.res();
     if (!r || r.kind != SOCKET || r.gone) return;
-    us_socket_shutdown(r.ssl, r.sock);
+    uws::socket_shutdown(r.ssl, r.sock);
 }
 
 // addr(rid) -> [localPort, remoteAddress, remotePort]
@@ -477,18 +417,18 @@ fn void js_addr(JsCtx ctx, void* udata) {
     if (!r) return;
     @pool() {
         if (r.kind == LISTENER) {
-            ctx.ret_string(string::tformat("%d", us_socket_local_port(0, (UsSocket*)r.listener)));
+            ctx.ret_string(string::tformat("%d", uws::socket_local_port(0, (UsSocket*)r.listener)));
             return;
         }
         if (!r.sock) return;
         char[64] raw;
         CInt len = 64;
-        us_socket_remote_address(r.ssl, r.sock, &raw, &len);
+        uws::socket_remote_address(r.ssl, r.sock, &raw, &len);
         char[64] text;
         CInt af   = len == 4 ? AF_INET : AF_INET6;
         String ip = inet_ntop(af, &raw, &text, 64) ? ((ZString)&text).str_view() : "";
         ctx.ret_string(
-            string::tformat("%d %s %d", us_socket_local_port(r.ssl, r.sock), ip, us_socket_remote_port(r.ssl, r.sock))
+            string::tformat("%d %s %d", uws::socket_local_port(r.ssl, r.sock), ip, uws::socket_remote_port(r.ssl, r.sock))
         );
     };
 }

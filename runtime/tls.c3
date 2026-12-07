@@ -3,6 +3,7 @@
 module bkr;
 
 import std::thread;
+import uws;
 
 extern fn CInt bkr_openssl_available() @cname("bkr_openssl_available");
 
@@ -43,14 +44,14 @@ fn CInt verify_cb(CInt ok, void* store) {
 }
 
 fn void tls_client_init(UsContext* ctx) {
-    void* sctx = us_socket_context_get_native_handle(1, ctx);
+    void* sctx = uws::socket_context_get_native_handle(1, ctx);
     ssl_ctx_set_default_verify_paths(sctx);
     ssl_ctx_set_verify(sctx, SSL_VERIFY_PEER, &verify_cb);
     g_tls_index_once.call(&tls_index_init);
 }
 
 fn void tls_client_setup(Res* r) {
-    void* ssl    = us_socket_get_native_handle(1, r.sock);
+    void* ssl    = uws::socket_get_native_handle(1, r.sock);
     ZString host = r.host.zstr_tcopy();
     ssl_set_ex_data(ssl, g_res_index, r);
     ssl_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, 0, host);

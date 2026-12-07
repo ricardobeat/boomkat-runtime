@@ -11,52 +11,9 @@ import boomkat::types;
 import std::io;
 import std::collections::list;
 import std::collections::map;
+import uws;
 
-typedef UwsApp = void;
-typedef UwsReq = void;
-typedef UwsRes = void;
-
-alias UwsReqCb = fn void(void* user, UwsReq* req, UwsRes* res);
-alias UwsDataCb = fn void(void* user, char* chunk, sz len, CInt last);
-alias UwsWritableCb = fn CInt(void* user, ulong offset);
-
-struct UwsHeader {
-    char* key;
-    sz key_len;
-    char* val;
-    sz val_len;
-}
-
-extern fn UwsApp* uws_app_new(UwsReqCb cb, void* user);
-extern fn UwsApp* uws_app_new_tls(UwsReqCb cb, void* user, ZString cert, ZString key);
-extern fn void uws_app_route(UwsApp* app, ZString method, ZString path, UwsReqCb cb, void* user);
-extern fn sz uws_req_parameter(UwsReq* req, ushort index, char** out);
-extern fn CInt uws_app_listen(UwsApp* app, ZString host, CInt port);
-extern fn void uws_app_stop(UwsApp* app, CInt force);
-
-extern fn sz uws_req_method(UwsReq* req, char** out);
-extern fn sz uws_req_url(UwsReq* req, char** out);
-extern fn sz uws_req_query(UwsReq* req, char** out);
-extern fn CInt uws_req_headers(UwsReq* req, UwsHeader* out, CInt cap);
-extern fn sz uws_res_remote(UwsRes* res, char** out);
-
-extern fn void uws_res_on_data(UwsRes* res, UwsDataCb cb, void* user);
-extern fn void uws_res_on_aborted(UwsRes* res, Callback cb, void* user);
-extern fn void uws_res_on_writable(UwsRes* res, UwsWritableCb cb, void* user);
-extern fn void uws_res_write_status(UwsRes* res, char* status, sz len);
-extern fn void uws_res_write_header(UwsRes* res, char* key, sz key_len, char* val, sz val_len);
-extern fn CInt uws_res_write(UwsRes* res, char* data, sz len);
-extern fn void uws_res_end(UwsRes* res, char* body, sz len);
-extern fn void uws_res_close(UwsRes* res);
-extern fn void uws_res_end_empty(UwsRes* res);
-extern fn void uws_res_end_static(UwsRes* res, char* status, sz status_len,
-    char* headers, sz headers_len, char* body, sz body_len, bool empty);
-extern fn void uws_res_cork(UwsRes* res, Callback cb, void* user);
-extern fn void uws_loop_on_pre(Callback cb, void* user);
-alias ReadGate = fn CInt();
-extern fn CInt us_poll_fd(void* poll);
 extern fn sz recv(CInt fd, void* buf, usz len, CInt flags);
-extern fn void us_runtime_set_read_gate(ReadGate gate);
 
 const sz MAX_REQUEST_BODY = 16 * 1024 * 1024;
 const int MAX_HEADERS     = 64;
@@ -78,11 +35,6 @@ struct Server {
     uint pool_live;
     bool pool_started;
 }
-
-extern fn void uws_app_pool_init(UwsApp* app);
-extern fn CInt uws_app_pool_join(UwsApp* app, UwsApp* parent);
-extern fn CInt uws_app_pool_count(UwsApp* app);
-extern fn CInt uws_app_pool_idle(UwsApp* app);
 
 // A response fixed at serve() time, answered without entering JS.
 struct Static {
@@ -174,15 +126,14 @@ struct FastTypes {
     JsValue[14] keep;
 }
 
-
 fn void? init_http() {
     g_runtime.servers.init(mem);
     g_runtime.conns.init(mem, 256);
     g_runtime.free_slots.init(mem, 256);
     g_runtime.spare.init(mem, 256);
     g_runtime.http_queue.init(mem, 256);
-    uws_loop_on_pre(&http_turn_reset, &g_runtime.http_queue);
-    us_runtime_set_read_gate(&http_read_gate);
+    uws::loop_on_pre(&http_turn_reset, &g_runtime.http_queue);
+    uws::runtime_set_read_gate(&http_read_gate);
     foreach (i, m : METHODS) g_runtime.methods[i] = g_runtime.rt.string(m)!;
     g_runtime.http_fulfilled = bk_get("httpFulfilled")!;
     g_runtime.http_rejected = bk_get("httpRejected")!;
@@ -627,7 +578,7 @@ struct Reply {
 fn void write_head(UwsRes* res, int status, String status_text, String blob) {
     if (status != 200) {
         String line = string::tformat("%d %s", status, status_text);
-        uws_res_write_status(res, line.ptr, line.len);
+        uws::res_write_status(res, line.ptr, line.len);
     }
     String rest = blob;
     while (rest.len) {
@@ -639,7 +590,7 @@ fn void write_head(UwsRes* res, int status, String status_text, String blob) {
         rest = nl2 < rest.len ? rest[nl2 + 1..] : "";
         // uWS frames the body itself.
         if (key == "content-length" || key == "transfer-encoding") continue;
-        uws_res_write_header(res, key.ptr, key.len, val.ptr, val.len);
+        uws::res_write_header(res, key.ptr, key.len, val.ptr, val.len);
     }
 }
 
@@ -669,7 +620,7 @@ fn void prepare_static(Static* response) {
 }
 
 fn void end_static(UwsRes* res, Static* response, bool head) {
-    uws_res_end_static(res, response.status_line.ptr, response.status_line.len,
+    uws::res_end_static(res, response.status_line.ptr, response.status_line.len,
         response.headers.ptr, response.headers.len, response.body.ptr, response.body.len,
         head || response.status == 204 || response.status == 304);
 }
@@ -680,9 +631,9 @@ fn void write_reply(void* user) {
     write_head(res, r.status, r.status_text, r.blob);
     if (!r.end) return;
     if (r.c.head || r.status == 204 || r.status == 304) {
-        uws_res_end_empty(res);
+        uws::res_end_empty(res);
     } else {
-        uws_res_end(res, r.body.ptr, r.body.len);
+        uws::res_end(res, r.body.ptr, r.body.len);
     }
 }
 
@@ -691,7 +642,7 @@ fn void corked(Conn* c, Callback cb, void* user) {
     if (c.in_request) {
         cb(user);
     } else {
-        uws_res_cork(c.res, cb, user);
+        uws::res_cork(c.res, cb, user);
     }
 }
 
@@ -754,7 +705,7 @@ fn void js_stream_start(JsCtx ctx, void* udata) {
     };
     c.discard_body = c.head || ctx.arg(1).as_int(200) == 204 || ctx.arg(1).as_int(200) == 304;
     c.streaming = true;
-    uws_res_on_writable(c.res, &on_writable, c);
+    uws::res_on_writable(c.res, &on_writable, c);
     ctx.ret_bool(!c.discard_body);
 }
 
@@ -766,7 +717,7 @@ struct Chunk {
 
 fn void write_chunk(void* user) {
     Chunk* k = user;
-    k.ok = uws_res_write(k.res, k.data.ptr, k.data.len) != 0;
+    k.ok = uws::res_write(k.res, k.data.ptr, k.data.len) != 0;
 }
 
 struct ChunkBatch {
@@ -779,7 +730,7 @@ fn void write_batch(void* user) {
     ChunkBatch* batch = user;
     batch.ok = true;
     foreach (bytes : batch.chunks) {
-        if (bytes.len && !uws_res_write(batch.res, bytes.ptr, bytes.len)) batch.ok = false;
+        if (bytes.len && !uws::res_write(batch.res, bytes.ptr, bytes.len)) batch.ok = false;
     }
 }
 
@@ -790,7 +741,7 @@ struct StreamFinish {
 
 fn void write_stream_finish(void* user) {
     StreamFinish* f = user;
-    uws_res_end(f.res, f.bytes.ptr, f.bytes.len);
+    uws::res_end(f.res, f.bytes.ptr, f.bytes.len);
 }
 
 // A source that closed within one bounded batch can end with a known length
@@ -877,9 +828,9 @@ fn void js_stream_write(JsCtx ctx, void* udata) {
 fn void end_stream(void* user) {
     Conn* c = user;
     if (c.discard_body) {
-        uws_res_end_empty(c.res);
+        uws::res_end_empty(c.res);
     } else {
-        uws_res_end(c.res, null, 0);
+        uws::res_end(c.res, null, 0);
     }
 }
 
@@ -921,7 +872,7 @@ fn void js_req_remote(JsCtx ctx, void* udata) {
     Conn* c = ctx.conn();
     if (!c || c.aborted) return;
     char* p;
-    sz n = uws_res_remote(c.res, &p);
+    sz n = uws::res_remote(c.res, &p);
     ctx.ret_string((String)p[:n]);
 }
 
@@ -945,13 +896,13 @@ fn bool peer_gone(UwsRes* res) {
     char probe;
     CInt peek = 0x2;                       // MSG_PEEK
     CInt nowait = env::DARWIN ? 0x80 : 0x40; // MSG_DONTWAIT
-    return recv(us_poll_fd(res), &probe, 1, peek | nowait) == 0;
+    return recv(uws::poll_fd(res), &probe, 1, peek | nowait) == 0;
 }
 
 fn void http_queue_arm() {
     if (g_runtime.http_queue_armed) return;
     g_runtime.http_queue_armed = true;
-    uws_loop_defer(g_runtime.loop, &http_queue_drain, null);
+    uws::loop_defer(g_runtime.loop, &http_queue_drain, null);
 }
 
 fn void http_queue_drain(void* user) {
@@ -1062,7 +1013,7 @@ fn JsValue? route_params(Route* route, UwsReq* req) {
     JsValue result = g_runtime.rt.root(value)!;
     foreach (i, key : route.keys) {
         char* data;
-        sz length    = uws_req_parameter(req, (ushort)i, &data);
+        sz length    = uws::req_parameter(req, (ushort)i, &data);
         JsValue text = g_runtime.rt.string(route_decode((String)data[:length]))!;
         TVal k;
         g_runtime.rt.load(key, &k);
@@ -1081,7 +1032,7 @@ fn void on_route(void* user, UwsReq* req, UwsRes* res) {
     if (route.fixed) {
         Static* response = &route.response;
         char* method;
-        sz length        = uws_req_method(req, &method);
+        sz length        = uws::req_method(req, &method);
         end_static(res, response, (String)method[:length] == "HEAD");
         return;
     }
@@ -1090,16 +1041,16 @@ fn void on_route(void* user, UwsReq* req, UwsRes* res) {
 
 fn void request_arrive(Server* s, Route* route, UwsReq* req, UwsRes* res) {
     char* mp;
-    sz ml = uws_req_method(req, &mp);
+    sz ml = uws::req_method(req, &mp);
     char* up;
-    sz ul = uws_req_url(req, &up);
+    sz ul = uws::req_url(req, &up);
     char* qp;
-    sz ql = uws_req_query(req, &qp);
+    sz ql = uws::req_query(req, &qp);
     if (!route && s.statics.len() && serve_static(s, (String)mp[:ml], (String)up[:ul], res)) return;
     @pool() {
         String method = (String)mp[:ml];
         UwsHeader[MAX_HEADERS] hbuf;
-        CInt nh       = uws_req_headers(req, &hbuf, MAX_HEADERS);
+        CInt nh       = uws::req_headers(req, &hbuf, MAX_HEADERS);
         Conn* c       = conn_new(s, res);
         c.route = route;
         c.in_request = true;
@@ -1121,7 +1072,7 @@ fn void request_arrive(Server* s, Route* route, UwsReq* req, UwsRes* res) {
         }
         c.req = req;
         c.hdrs = hbuf[:nh];
-        void* upgrade = uws_req_upgrade_context();
+        void* upgrade = uws::req_upgrade_context();
         if (upgrade) c.capture_upgrade(c.hdrs, upgrade);
         c.path = (String)up[:ul];
         c.query = (String)qp[:ql];
@@ -1129,8 +1080,8 @@ fn void request_arrive(Server* s, Route* route, UwsReq* req, UwsRes* res) {
         if (has_body(c.hdrs)) {
             c.capture(method);
             c.body.init(mem, 1024);
-            uws_res_on_aborted(res, &on_aborted, c);
-            uws_res_on_data(res, &on_data, (void*)(usz)c.id);
+            uws::res_on_aborted(res, &on_aborted, c);
+            uws::res_on_data(res, &on_data, (void*)(usz)c.id);
             c.in_request = false;
             return;
         }
@@ -1145,7 +1096,7 @@ fn void request_arrive(Server* s, Route* route, UwsReq* req, UwsRes* res) {
         c.hdrs = { };
         c.path = "";
         c.query = "";
-        uws_res_on_aborted(res, &on_aborted, c);
+        uws::res_on_aborted(res, &on_aborted, c);
     };
 }
 
@@ -1203,7 +1154,7 @@ fn void js_http_route(JsCtx ctx, void* udata) {
             server.routes.push(route);
             String method = ctx.arg(1).as_string() ?? "*";
             String path   = ctx.arg(2).as_string() ?? "";
-            uws_app_route(server.app, method.zstr_tcopy(), path.zstr_tcopy(), &on_route, route);
+            uws::app_route(server.app, method.zstr_tcopy(), path.zstr_tcopy(), &on_route, route);
             return;
         }
     };
@@ -1225,7 +1176,7 @@ fn void js_http_static_route(JsCtx ctx, void* udata) {
             server.routes.push(route);
             String method = ctx.arg(1).as_string() ?? "*";
             String path   = ctx.arg(2).as_string() ?? "";
-            uws_app_route(server.app, method.zstr_tcopy(), path.zstr_tcopy(), &on_route, route);
+            uws::app_route(server.app, method.zstr_tcopy(), path.zstr_tcopy(), &on_route, route);
             return;
         }
     };
@@ -1273,15 +1224,15 @@ fn void js_serve(JsCtx ctx, void* udata) {
         s.statics.init(mem);
         s.routes.init(mem);
         s.app = use_tls
-            ? uws_app_new_tls(&on_request, s, cert.zstr_tcopy(), key.zstr_tcopy())
-            : uws_app_new(&on_request, s);
+            ? uws::app_new_tls(&on_request, s, cert.zstr_tcopy(), key.zstr_tcopy())
+            : uws::app_new(&on_request, s);
         if (s.app == null) return ctx.throw_error(TYPE, "could not load the TLS cert or key");
         s.hostname = host.copy(mem);
         s.requested_port = port;
-        CInt bound = parent ? parent.port : uws_app_listen(s.app, host.zstr_tcopy(), port);
+        CInt bound = parent ? parent.port : uws::app_listen(s.app, host.zstr_tcopy(), port);
         if (bound < 0) {
             ctx.throw_coded("EADDRINUSE", string::tformat("could not listen on %s", describe(host, port)));
-            uws_app_stop(s.app, 1);
+            uws::app_stop(s.app, 1);
             return;
         }
         g_runtime.servers.push(s);
@@ -1307,7 +1258,7 @@ fn void js_stop(JsCtx ctx, void* udata) {
                 }
             }
         };
-        uws_app_stop(s.app, force ? 1 : 0);
+        uws::app_stop(s.app, force ? 1 : 0);
     }
 }
 
@@ -1317,10 +1268,10 @@ fn void js_http_pool_start(JsCtx ctx, void* user) {
         s.pool_started = true;
         Server* parent = g_runtime.worker ? g_runtime.worker.http_server : null;
         if (parent) {
-            if (!uws_app_pool_join(s.app, parent.app)) return ctx.throw_error(ERROR, "HTTP worker pool is stopping");
+            if (!uws::app_pool_join(s.app, parent.app)) return ctx.throw_error(ERROR, "HTTP worker pool is stopping");
         } else if (g_runtime.http_workers > 1) {
             if (!check_path(READ, canonical(g_runtime.main))) return ctx.throw_coded("PERMISSION_DENIED", "HTTP worker entry read access denied");
-            uws_app_pool_init(s.app);
+            uws::app_pool_init(s.app);
             for (uint i = 1; i < g_runtime.http_workers; i++) {
                 WorkerThread*? w = start_worker(g_runtime.main, string::tformat("http-%d", i), s);
                 if (catch w) return ctx.throw_error(ERROR, "Cannot create HTTP worker");
@@ -1333,7 +1284,7 @@ fn void js_http_pool_start(JsCtx ctx, void* user) {
 
 fn void js_http_pool_count(JsCtx ctx, void* user) {
     foreach (s : g_runtime.servers) if (s.index == ctx.arg(0).id()) {
-        ctx.ret_number(s.stopped ? 0 : uws_app_pool_count(s.app)); return;
+        ctx.ret_number(s.stopped ? 0 : uws::app_pool_count(s.app)); return;
     }
     ctx.ret_number(0);
 }
@@ -1342,9 +1293,9 @@ fn void js_http_pool_pending(JsCtx ctx, void* user) {
     foreach (s : g_runtime.servers) if (s.index == ctx.arg(0).id()) {
         bool draining;
         if (s.stopped && (g_runtime.http_workers > 1 || g_runtime.http_processes)) {
-            draining = !uws_app_pool_idle(s.app);
+            draining = !uws::app_pool_idle(s.app);
             // Retire idle main-loop keep-alive sockets once all responses drain.
-            if (!draining && !s.pool_live) uws_app_stop(s.app, 1);
+            if (!draining && !s.pool_live) uws::app_stop(s.app, 1);
         }
         ctx.ret_number((double)(s.pool_live + (draining ? 1u : 0u))); return;
     }

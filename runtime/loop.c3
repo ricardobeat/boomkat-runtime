@@ -5,22 +5,7 @@ module bkr;
 
 import std::thread;
 import std::collections::list;
-
-typedef UsTimer = void;
-alias Callback = fn void(void* user);
-alias UsTimerCb = fn void(UsTimer* t);
-
-extern fn void* uws_loop();
-extern fn void uws_loop_run();
-extern fn void uws_loop_defer(void* loop, Callback cb, void* user);
-
-extern fn UsTimer* us_create_timer(void* loop, CInt fallthrough, CUInt ext_size);
-extern fn void* us_timer_ext(UsTimer* t);
-extern fn void us_timer_set(UsTimer* t, UsTimerCb cb, CInt ms, CInt repeat_ms);
-extern fn void uws_timer_set_ns(UsTimer* t, UsTimerCb cb, ulong ns);
-extern fn void uws_loop_ref_delta(void* loop, CInt delta);
-extern fn void us_timer_close(UsTimer* t);
-
+import uws;
 
 // ---- timers ----
 
@@ -30,29 +15,29 @@ struct TimerExt {
 }
 
 fn void timer_fired(UsTimer* t) {
-    TimerExt e = *(TimerExt*)us_timer_ext(t);
-    us_timer_close(t);
+    TimerExt e = *(TimerExt*)uws::timer_ext(t);
+    uws::timer_close(t);
     e.cb(e.user);
 }
 
 // One-shot. The handle is valid until the callback starts or it is cancelled.
 fn UsTimer* timer_start(long ms, Callback cb, void* user) {
-    UsTimer* t = us_create_timer(g_runtime.loop, 0, TimerExt::size);
-    *(TimerExt*)us_timer_ext(t) = { cb, user };
+    UsTimer* t = uws::create_timer(g_runtime.loop, 0, TimerExt::size);
+    *(TimerExt*)uws::timer_ext(t) = { cb, user };
     // uSockets reads 0 as disarmed.
-    us_timer_set(t, &timer_fired, (CInt)max(1, min(ms, (long)int::max)), 0);
+    uws::timer_set(t, &timer_fired, (CInt)max(1, min(ms, (long)int::max)), 0);
     return t;
 }
 
 // Precise one-shot for JS deadlines, including deadlines already overdue.
 fn UsTimer* timer_start_ns(ulong ns, Callback cb, void* user) {
-    UsTimer* t = us_create_timer(g_runtime.loop, 0, TimerExt::size);
-    *(TimerExt*)us_timer_ext(t) = { cb, user };
-    uws_timer_set_ns(t, &timer_fired, max(ns, 1ul));
+    UsTimer* t = uws::create_timer(g_runtime.loop, 0, TimerExt::size);
+    *(TimerExt*)uws::timer_ext(t) = { cb, user };
+    uws::timer_set_ns(t, &timer_fired, max(ns, 1ul));
     return t;
 }
 
-fn void timer_cancel(UsTimer* t) => us_timer_close(t);
+fn void timer_cancel(UsTimer* t) => uws::timer_close(t);
 
 // ---- keeping the loop alive ----
 
@@ -65,13 +50,13 @@ fn void hold_tick(UsTimer* t) {
 
 fn void hold() {
     if (g_runtime.holds++) return;
-    g_runtime.hold_timer = us_create_timer(g_runtime.loop, 0, 0);
-    us_timer_set(g_runtime.hold_timer, &hold_tick, 1 << 30, 1 << 30);
+    g_runtime.hold_timer = uws::create_timer(g_runtime.loop, 0, 0);
+    uws::timer_set(g_runtime.hold_timer, &hold_tick, 1 << 30, 1 << 30);
 }
 
 fn void unhold() {
     if (--g_runtime.holds) return;
-    us_timer_close(g_runtime.hold_timer);
+    uws::timer_close(g_runtime.hold_timer);
     g_runtime.hold_timer = null;
 }
 
@@ -122,7 +107,7 @@ fn int pool_thread(void* arg) {
             @pool() {
                 t.work(t);
             };
-            uws_loop_defer(t.return_loop, &task_done, t);
+            uws::loop_defer(t.return_loop, &task_done, t);
         }
     };
 }

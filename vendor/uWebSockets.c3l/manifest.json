@@ -1,5 +1,12 @@
 {
+  // uSockets + uWebSockets with the extern "C" shim that uws.c3 binds.
+  // Run build.sh before c3c build: it fetches the sources and compiles
+  // <platform>/libuws.a (C++, which c3c's c-sources can't build). It isn't an
+  // "exec" step because that would make every build need --trust=full.
   "provides": "uws",
+  "sources": [
+    "uws.c3"
+  ],
   "targets": {
     "macos-aarch64": {
       "linked-libraries": [

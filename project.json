@@ -17,10 +17,10 @@
     "../boomkat/src/native_stack.c",
     "../boomkat/src/sysmem.c"
   ],
-  // The oldest macOS the binary supports; scripts/build_uws.sh reads this for
-  // the native shim. OpenSSL is linked dynamically, so the installed Homebrew
+  // The oldest macOS the binary supports; the uws library and
+  // scripts/build_native.sh read this for the native code. OpenSSL is linked dynamically, so the installed Homebrew
   // build only has to match the machine it runs on. Per-platform linking (the C++ runtime,
-  // OpenSSL, the shim archive) lives in vendor/uws.c3l/manifest.json, so
+  // OpenSSL, libuws.a) lives in vendor/uWebSockets.c3l/manifest.json, so
   // the same targets build on macOS and Linux.
   "macos-min-version": "15.0",
   "cflags": "-O2",
@@ -32,6 +32,9 @@
   ],
 
   "dependency-search-paths": [ "vendor" ],
+  // The runtime's own C/C++ shims, built with the uws library by
+  // scripts/build_native.sh (c3c's c-sources can't compile C++).
+  "linked-libraries": [ "build/libbkr_shims.a" ],
 
   "targets": {
     "bkr": {

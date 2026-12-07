@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Builds vendor/uws.c3l/<platform>/libuws.a: the uSockets C library plus the
-# C++ shim that gives it an extern "C" surface C3 can bind.
+# Builds <platform>/libuws.a: uSockets, the uWebSockets headers' C++ and the
+# extern "C" shim that uws.c3 binds. Run it from the project directory (it
+# reads macos-min-version from ./project.json) before c3c build. It fetches the
+# sources only when missing and recompiles only when they changed.
 #
-# Kept out of project.json because c3c's c-sources drive a C compiler, and the
-# shim needs a C++ one. Run this before `c3c build bkr`.
+# c3c's c-sources drive a C compiler only, so the C++ has to be built here.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+PROJECT=$PWD
+cd "$(dirname "$0")"
 
-UWS=vendor/uWebSockets
-# The archive goes into the uws.c3l library, in the directory c3c names
-# after the platform it builds for (macos-aarch64, linux-x64, ...).
+UWS=upstream
 case "$(uname -m)" in
     arm64|aarch64) ARCH=aarch64 ;;
     x86_64|amd64) ARCH=x64 ;;
@@ -24,12 +24,26 @@ else
     CC=${CC:-cc}
     CXX=${CXX:-c++}
 fi
-OBJ=build/uws-obj-$PLATFORM
-OUT=vendor/uws.c3l/$PLATFORM/libuws.a
+OBJ=obj/$PLATFORM
+OUT=$PLATFORM/libuws.a
 
-[[ -d "$UWS/uSockets/src" ]] || { echo "missing $UWS -- run scripts/setup_vendor.sh" >&2; exit 1; }
+# Only uWebSockets/src and uSockets/src are compiled (TLS uses the system
+# OpenSSL, zlib is off), so the other submodules are skipped: the fuzzing
+# corpora, boringssl, lsquic and libdeflate are ~1.3 GB. This fetches ~2 MB.
+if [[ ! -d "$UWS/uSockets/src" ]]; then
+    echo "fetching uWebSockets v20.80.0..." >&2
+    rm -rf "$UWS"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch v20.80.0 \
+        https://github.com/uNetworking/uWebSockets.git "$UWS" >&2
+    git -C "$UWS" submodule update -q --init --depth 1 uSockets >&2
+fi
 
-mkdir -p "$OBJ" "$(dirname "$OUT")"
+# Up to date: nothing here is newer than the archive.
+if [[ -f "$OUT" && -z "$(find build.sh shim "$UWS/src" "$UWS/uSockets/src" -newer "$OUT" -print -quit)" ]]; then
+    exit 0
+fi
+echo "building $OUT..." >&2
+mkdir -p "$OBJ" "$PLATFORM"
 
 # Static responses serialize their immutable headers once. This writes only
 # that block; uWS still owns status, Date, framing and socket lifecycle.
@@ -173,15 +187,16 @@ if [[ "$(uname -s)" == Darwin ]]; then
         exit 1
     fi
     # Read the shared deployment target rather than defaulting to the host OS.
-    DEPLOYMENT_TARGET=$(python3 - <<'PY'
-import re
+    # The project's macos-min-version, so the archive and the binary agree.
+    DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-$(python3 - "$PROJECT/project.json" <<'PY'
+import re, sys
 from pathlib import Path
-match = re.search(r'"macos-min-version"\s*:\s*"([0-9.]+)"', Path('project.json').read_text())
+match = re.search(r'"macos-min-version"\s*:\s*"([0-9.]+)"', Path(sys.argv[1]).read_text())
 if not match:
     raise SystemExit('project.json must define macos-min-version')
 print(match[1])
 PY
-)
+)}
     PLATFORM_FLAGS=(-mmacosx-version-min="$DEPLOYMENT_TARGET" -I"$SSL/include")
 else
     if [ ! -f /usr/include/openssl/ssl.h ]; then
@@ -204,12 +219,8 @@ done
 "$CXX" "${CXXFLAGS[@]}" -c "$UWS/uSockets/src/crypto/sni_tree.cpp" -o "$OBJ/sni_tree.o"
 
 "$CXX" "${CXXFLAGS[@]}" -c shim/uws_shim.cpp -o "$OBJ/uws_shim.o"
-"$CXX" "${CXXFLAGS[@]}" -c shim/process_pool.cpp -o "$OBJ/process_pool.o"
 "$CC" "${CFLAGS[@]}" -c shim/timer_shim.c -o "$OBJ/timer_shim.o"
-"$CC" "${CFLAGS[@]}" -c shim/spawn_shim.c -o "$OBJ/spawn_shim.o"
-"$CC" "${CFLAGS[@]}" -c shim/tls_probe.c -o "$OBJ/tls_probe.o"
-"$CC" "${CFLAGS[@]}" -c shim/subtle.c -o "$OBJ/subtle.o"
 
 rm -f "$OUT"
 ar rcs "$OUT" "$OBJ"/*.o
-echo "built $OUT"
+echo "built $OUT" >&2

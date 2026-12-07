@@ -4,6 +4,7 @@ module bkr;
 import boomkat;
 import libc;
 import std::io;
+import uws;
 
 struct NativeFile {
     inline Task task;
@@ -105,7 +106,7 @@ fn void native_file_done(Task* task) {
         defer native_file_free(f);
         if (f.started) {
             // Once headers are sent, an I/O error must terminate the transfer.
-            uws_res_close(c.res);
+            uws::res_close(c.res);
         } else {
             response_error(c, errno_code(f.err), string::tformat("%s: %s", f.path, errno_text(f.err)));
         }
@@ -121,7 +122,7 @@ fn void native_file_done(Task* task) {
         Reply reply = { c, f.status, f.status_text, f.headers, { }, false };
         corked(c, &write_reply, &reply);
         f.started = true;
-        uws_res_on_writable(c.res, &native_file_writable, f);
+        uws::res_on_writable(c.res, &native_file_writable, f);
     }
     Chunk chunk = { c.res, f.buffer[:f.length], false };
     corked(c, &write_chunk, &chunk);

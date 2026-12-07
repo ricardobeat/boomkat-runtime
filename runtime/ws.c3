@@ -7,22 +7,7 @@ import boomkat;
 import std::collections::map;
 import std::encoding::base64;
 import std::hash::sha1;
-
-typedef UwsWs = void;
-
-alias UwsWsOpenCb = fn void(ulong id, UwsWs* ws);
-alias UwsWsMessageCb = fn void(ulong id, char* data, sz len, CInt binary);
-alias UwsWsCloseCb = fn void(ulong id, CInt code, char* reason, sz len);
-alias UwsWsDrainCb = fn void(ulong id);
-
-extern fn void uws_ws_callbacks(UwsWsOpenCb open, UwsWsMessageCb message, UwsWsCloseCb close, UwsWsDrainCb drain);
-extern fn void* uws_req_upgrade_context();
-extern fn void uws_res_upgrade(UwsRes* res, ulong id, char* key, sz key_len, char* protocol, sz protocol_len,
-                               char* extensions, sz extensions_len, void* context);
-extern fn CInt uws_ws_send(UwsWs* ws, char* data, sz len, CInt binary);
-extern fn void uws_ws_end(UwsWs* ws, CInt code, char* reason, sz len);
-extern fn void uws_ws_terminate(UwsWs* ws);
-extern fn sz uws_ws_buffered(UwsWs* ws);
+import uws;
 
 enum WsEvent : char {
     OPEN,
@@ -38,7 +23,7 @@ tlocal JsValue g_ws_event;
 fn void? init_ws() {
     g_ws.init(mem);
     g_ws_event = bk_get("wsEvent")!;
-    uws_ws_callbacks(&ws_on_open, &ws_on_message, &ws_on_close, &ws_on_drain);
+    uws::ws_callbacks(&ws_on_open, &ws_on_message, &ws_on_close, &ws_on_drain);
 }
 
 fn void ws_emit(ulong id, WsEvent kind, JsValue a = { }, JsValue b = { }) {
@@ -104,7 +89,7 @@ struct Upgrade {
 fn void write_upgrade(void* user) {
     Upgrade* u = user;
     Conn* c    = u.c;
-    uws_res_upgrade(c.res, u.id, c.ws_key.ptr, c.ws_key.len, u.protocol.ptr, u.protocol.len,
+    uws::res_upgrade(c.res, u.id, c.ws_key.ptr, c.ws_key.len, u.protocol.ptr, u.protocol.len,
                     c.ws_ext.ptr, c.ws_ext.len, c.ws_ctx);
 }
 
@@ -134,7 +119,7 @@ fn void js_ws_send(JsCtx ctx, void* udata) {
         return;
     }
     char[] data = ctx.arg(1).bytes();
-    ctx.ret_number(uws_ws_send(ws, data.ptr, data.len, (ctx.arg(2).as_bool() ?? false) ? 1 : 0));
+    ctx.ret_number(uws::ws_send(ws, data.ptr, data.len, (ctx.arg(2).as_bool() ?? false) ? 1 : 0));
 }
 
 // wsClose(wsId, code, reason): a close handshake, or an immediate
@@ -144,16 +129,16 @@ fn void js_ws_close(JsCtx ctx, void* udata) {
     if (!ws) return;
     int code = ctx.arg(1).as_int(1000);
     if (code == 0) {
-        uws_ws_terminate(ws);
+        uws::ws_terminate(ws);
         return;
     }
     char[] reason = ctx.arg(2).bytes();
-    uws_ws_end(ws, code, reason.ptr, reason.len);
+    uws::ws_end(ws, code, reason.ptr, reason.len);
 }
 
 fn void js_ws_buffered(JsCtx ctx, void* udata) {
     UwsWs* ws = ctx.ws();
-    ctx.ret_number(ws ? (double)uws_ws_buffered(ws) : 0);
+    ctx.ret_number(ws ? (double)uws::ws_buffered(ws) : 0);
 }
 
 // wsAccept(key) -> the Sec-WebSocket-Accept a server answers `key` with

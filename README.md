@@ -11,23 +11,28 @@ serve({ port: 8080, fetch: (req) => new Response("hello") });
 ```
 
 ```sh
+bash scripts/build_native.sh
 c3c build
 ./out/bkr --allow-net hello.js
 ```
 
+`scripts/build_native.sh` compiles the C++ that c3c's `c-sources` can't. The
+`vendor/uWebSockets.c3l` library (the `uws` module) fetches uWebSockets v20.80.0
+on first use (~2 MB, only the sources it compiles) and builds `libuws.a`; then
+the runtime's own helpers go into `build/libbkr_shims.a`. Both steps skip work
+when their sources haven't changed, so the script is cheap to re-run.
+
 Builds target macOS 15 and later. `project.json` sets that deployment target
-for C3 and C sources; `scripts/build_uws.sh` uses the same target for the
-native shim. OpenSSL comes from Homebrew and is linked dynamically. After changing the target, rebuild
-the shim with `bash scripts/build_uws.sh` before building the runtime.
+for C3 and C sources, and both native builds read it from there. OpenSSL comes
+from Homebrew and is linked dynamically. After changing the target, delete
+`vendor/uWebSockets.c3l/*/libuws.a` and `build/libbkr_shims.a` to rebuild them.
 
 On Linux, install `c3c`, a C/C++ compiler, and the OpenSSL, zlib and (optionally,
 at run time) SQLite development packages (`libssl-dev zlib1g-dev g++` on Debian),
 then:
 
 ```sh
-git clone --depth 1 --branch v20.80.0 --recurse-submodules \
-    https://github.com/uNetworking/uWebSockets.git vendor/uWebSockets
-bash scripts/build_uws.sh      # writes vendor/uws.c3l/linux-<arch>/libuws.a
+bash scripts/build_native.sh
 c3c build
 ./out/bkr --allow-net hello.js
 ```
@@ -496,7 +501,7 @@ and bare imports must be in the import map, read from an HTML page's
 Regression checks:
 
 ```sh
-bash scripts/build_uws.sh
+bash scripts/build_native.sh
 c3c build bkr-perf
 ./out/bkr-perf --no-sandbox tests/timers.js
 ./out/bkr-perf --no-sandbox tests/streams.js

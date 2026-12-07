@@ -8,6 +8,7 @@ import boomkat::hstring;
 import std::io;
 import std::collections::list;
 import libc;
+import uws;
 
 const String PRELUDE = $embed("js/prelude.js");
 const String FETCH   = $embed("js/fetch.js");
@@ -60,7 +61,7 @@ fn void js_immediate_arm(JsCtx ctx, void* udata) {
     if (g_runtime.immediate_armed) return;
     g_runtime.immediate_armed = true;
     hold();
-    uws_loop_defer(g_runtime.loop, &on_immediates, null);
+    uws::loop_defer(g_runtime.loop, &on_immediates, null);
 }
 
 fn void js_now(JsCtx ctx, void* udata) => ctx.ret_number((double)monotonic_ns() / 1e6);
@@ -307,7 +308,7 @@ bool g_jit;
 fn JsValue? bk_get(String name) => g_runtime.rt.get(g_runtime.bk, name);
 
 fn void? boot() {
-    g_runtime.loop = uws_loop();
+    g_runtime.loop = uws::loop();
     g_runtime.engine.set_module_reader(&read_module);
     g_runtime.engine.create()!;
     if (g_jit) {
@@ -492,6 +493,6 @@ fn int main(String[] argv) {
     g_runtime.rt.release(ns);
     if (catch err = checkpoint()) (void)dispatch_error(err);
     flush_rejections();
-    uws_loop_run();
+    uws::loop_run();
     return g_runtime.exit_code;
 }

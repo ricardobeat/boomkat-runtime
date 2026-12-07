@@ -2,22 +2,12 @@
 # Reconstructs the parts of vendor/ that are not committed, and re-applies the
 # one local edit this project needs. Safe to re-run.
 #
-# Not committed: the uWebSockets checkout (~2 MB, uSockets only), the
-# libwebsockets source tree (~119 MB with its build), and libwebsockets.c3l
-# (carries its own .git, so it cannot be committed as plain files).
+# uWebSockets is not handled here: scripts/build_native.sh has
+# vendor/uWebSockets.c3l fetch and build it. Not committed: the libwebsockets source tree
+# (~119 MB with its build), and libwebsockets.c3l (carries its own .git, so it
+# cannot be committed as plain files).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-# --- uWebSockets ---------------------------------------------------------
-if [[ ! -d vendor/uWebSockets/uSockets/src ]]; then
-    # Only uWebSockets/src and uSockets/src are compiled (TLS uses the system
-    # OpenSSL, zlib is off), so skip the other submodules: the fuzzing corpora,
-    # boringssl, lsquic and libdeflate are ~1.3 GB. This fetches ~2 MB.
-    echo "cloning uWebSockets v20.80.0..."
-    git -c advice.detachedHead=false clone -q --depth 1 --branch v20.80.0 \
-        https://github.com/uNetworking/uWebSockets.git vendor/uWebSockets
-    git -C vendor/uWebSockets submodule update -q --init --depth 1 uSockets
-fi
 
 # --- libwebsockets source, for the SMP-enabled build ---------------------
 if [[ ! -d vendor/lws-src/lib ]]; then
@@ -46,7 +36,6 @@ if grep -q '/opt/homebrew/lib/libwebsockets.a' vendor/libwebsockets.c3l/manifest
 fi
 
 ./scripts/build_lws.sh
-./scripts/build_uws.sh
 
 echo
-echo "vendor/ ready. Now:  c3c build test-server && c3c build bkr"
+echo "vendor/ ready. Now:  c3c build test-server && bash scripts/build_native.sh && c3c build bkr"

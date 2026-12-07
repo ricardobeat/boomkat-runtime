@@ -6,6 +6,7 @@ module bkr;
 import boomkat;
 import std::collections::list;
 import libc;
+import uws;
 
 enum ResKind {
     STDIO,
@@ -151,7 +152,7 @@ fn void Res.update_ref(&self) {
     bool want = !self.weak || self.read_op || self.write_op || !self.sock;
     if (want == !self.unrefd) return;
     self.unrefd = !want;
-    uws_loop_ref_delta(g_runtime.loop, want ? 1 : -1);
+    uws::loop_ref_delta(g_runtime.loop, want ? 1 : -1);
 }
 
 // ---- pool reads and writes on fds ----
@@ -301,15 +302,15 @@ fn void close_resource(Res* r) {
     switch (r.kind) {
         case SOCKET:
             if (!r.gone) {
-                us_socket_close(r.ssl, r.sock, 0, null);
+                uws::socket_close(r.ssl, r.sock, 0, null);
                 return;
             }
         case LISTENER:
-            if (!r.gone) us_listen_socket_close(0, r.listener);
+            if (!r.gone) uws::listen_socket_close(0, r.listener);
             r.gone = true;
             foreach (rid : r.backlog) {
                 Res* c = res_find(rid);
-                if (c) us_socket_close(c.ssl, c.sock, 0, null);
+                if (c) uws::socket_close(c.ssl, c.sock, 0, null);
             }
             if (r.accept_op) resolve(r.accept_op, g_runtime.rt.null_value() ?? { });
             r.accept_op = 0;
