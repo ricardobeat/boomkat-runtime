@@ -281,6 +281,16 @@ export function serve(opts, fetch) {
         finished,
         async [Symbol.asyncDispose]() { await server.stop(); },
         get workers() { return bk.httpPoolCount(index); },
+        // The peer address of the connection that sent `req`, or null once it
+        // has closed. Behind a proxy this is the proxy: read its forwarding
+        // headers only if you trust it.
+        requestIP(req) {
+            if (!(req instanceof Request) || !req._id) return null;
+            let address = bk.reqRemote(req._id);
+            if (!address) return null;
+            if (address.startsWith("::ffff:") && address.includes(".")) address = address.slice(7);
+            return { address, family: address.includes(":") ? "IPv6" : "IPv4" };
+        },
         stop(force = false) {
             bk.stop(index, force);
             if (!bk.httpPoolPending(index)) { closed(); return finished; }
