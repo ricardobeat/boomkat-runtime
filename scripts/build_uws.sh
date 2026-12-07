@@ -27,7 +27,7 @@ fi
 OBJ=build/uws-obj-$PLATFORM
 OUT=vendor/uws.c3l/$PLATFORM/libuws.a
 
-[[ -d "$UWS/uSockets/src" ]] || { echo "missing $UWS -- clone it with --recurse-submodules" >&2; exit 1; }
+[[ -d "$UWS/uSockets/src" ]] || { echo "missing $UWS -- run scripts/setup_vendor.sh" >&2; exit 1; }
 
 mkdir -p "$OBJ" "$(dirname "$OUT")"
 

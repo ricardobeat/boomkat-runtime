@@ -5,7 +5,7 @@ build/
 # Fetched third-party sources, reconstructed by scripts/setup_vendor.sh.
 # uWebSockets is ~1.3 GB with its submodules; the libwebsockets source tree is
 # ~119 MB with its build directory.
-vendor/uWebSockets/
+vendor/uWebSockets
 vendor/lws-src/
 
 # Built by scripts/build_uws.sh
