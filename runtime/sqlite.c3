@@ -372,10 +372,30 @@ fn void close_sqlite() {
     g_runtime.sql_library = null;
 }
 
-// ATTACH also covers VACUUM INTO. File access is limited to the checked
-// database and its sidecars; SQL must not change temporary storage paths.
+// ATTACH (which also covers VACUUM INTO) may open a file only where the script
+// could read and write it and its sidecars. URIs are refused: they can carry
+// options such as vfs= that bypass the checked path.
+fn bool sql_attach_allowed(ZString name) {
+    if (!name) return false; // not a literal, e.g. a bound parameter: unknown target
+    String path = name.str_view();
+    if (!path.len || path == ":memory:") return true;
+    if (path.starts_with("file:")) return false;
+    bool ok = true;
+    @pool() {
+        String target = absolute(path);
+        String[] suffixes = { "", "-journal", "-wal", "-shm" };
+        foreach (suffix : suffixes) {
+            String file = string::tformat("%s%s", target, suffix);
+            if (!check_path_location(READ, file) || !check_path_location(WRITE, file)) ok = false;
+        }
+    };
+    return ok;
+}
+
+// File access is limited to permitted paths; SQL must not change temporary
+// storage paths or load extensions.
 fn CInt sql_authorize(void* user, CInt action, ZString first, ZString second, ZString db, ZString trigger) {
-    if (action == 24) return 1;
+    if (action == 24) return sql_attach_allowed(first) ? 0 : 1;
     if (action == 31 && second && second.str_view().compare_to_ignore_case("load_extension") == 0) return 1;
     if (action == 19 && first) {
         String name = first.str_view();

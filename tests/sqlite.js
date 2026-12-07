@@ -110,7 +110,9 @@ assert(errorEntries === 0, "error construction re-entered JS");
 assert(constraint && constraint.code === "SQLITE_2067", "extended error code missing");
 insert.run("after error", null, 1);
 assert(count.get().n === 6, "statement not reusable after failure");
-for (const sql of ["ATTACH ':memory:' AS other", "VACUUM INTO '/tmp/sqlite-escape.db'", "PRAGMA TEMP_STORE_DIRECTORY='/tmp'", "PRAGMA temp_store=FILE", "SELECT load_extension('/tmp/libbad')"])
+// In-memory attachments open no files; file targets need read and write grants.
+db.exec("ATTACH ':memory:' AS scratch; DETACH scratch");
+for (const sql of ["ATTACH '/tmp/sqlite-escape.db' AS other", "VACUUM INTO '/tmp/sqlite-escape.db'", "PRAGMA TEMP_STORE_DIRECTORY='/tmp'", "PRAGMA temp_store=FILE", "SELECT load_extension('/tmp/libbad')"])
     throws(() => db.exec(sql), "file bypass accepted: " + sql);
 const unsafe = db.query('SELECT 1 AS "__proto__"').get();
 assert(unsafe.__proto__ === 1 && Object.getPrototypeOf(unsafe) === null, "column polluted prototype");

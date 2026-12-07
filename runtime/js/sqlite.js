@@ -86,6 +86,13 @@ export class Database {
     exec(sql) { bk.sqliteExec(databaseState(this).id, String(sql)); }
     prepare(sql) { return new Statement(internal, this, bk.sqlitePrepare(databaseState(this).id, String(sql))); }
     query(sql) { return this.prepare(sql); }
+    // A consistent, compacted copy of the database. The target must not exist
+    // and needs read and write permission, like the database itself.
+    backup(path) {
+        const target = String(path);
+        if (!target || target.startsWith("file:")) throw new TypeError("backup needs a file path");
+        this.exec("VACUUM INTO '" + target.replaceAll("'", "''") + "'");
+    }
     [Symbol.dispose]() { this.close(); }
     close() {
         const s = databases.get(this);
