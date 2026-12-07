@@ -1,7 +1,7 @@
 // serve() conveniences: client addresses, middleware, directory route headers
 // and cookies. Run with: bkr test --no-sandbox -A tests/http-api.test.js
 import { test, assert, assertEquals, assertThrows } from "test";
-import { serve } from "http";
+import { serve, getCookie, setCookie, deleteCookie, serializeCookie } from "http";
 import { mkdir, remove, writeText } from "file";
 import { dirname } from "path";
 
@@ -111,4 +111,41 @@ test("directory routes add configured headers to every file response", async () 
         await remove(dir, { recursive: true });
     }
     assertThrows(() => serve({ port: 0, routes: { "/x/*": { dir: ".", headers: "nope" } } }), TypeError);
+});
+
+test("cookies round-trip through requests and responses", async () => {
+    await withServer({
+        routes: {
+            "/set": () => {
+                const res = new Response("ok");
+                setCookie(res, "session", "a b;c", { httpOnly: true, sameSite: "lax", maxAge: 60 });
+                setCookie(res.headers, "theme", "dark");
+                deleteCookie(res, "old");
+                return res;
+            },
+            "/read": (req) => Response.json({ all: getCookie(req), one: getCookie(req, "session"), none: getCookie(req, "nope") ?? null }),
+        },
+    }, async (base) => {
+        const res = await fetch(base + "/set");
+        await res.text();
+        const cookies = res.headers.getSetCookie();
+        assertEquals(cookies.length, 3);
+        assertEquals(cookies[0], "session=a%20b%3Bc; Max-Age=60; Path=/; HttpOnly; SameSite=Lax");
+        assertEquals(cookies[1], "theme=dark; Path=/");
+        assertEquals(cookies[2], "old=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/");
+        const read = await (await fetch(base + "/read", { headers: { cookie: 'session=a%20b%3Bc; theme="dark"; theme=light; broken=%E0' } })).json();
+        assertEquals(read, { all: { session: "a b;c", theme: "dark", broken: "%E0" }, one: "a b;c", none: null });
+    });
+
+    assertEquals(getCookie(new Request("http://x/")), {});
+    assertEquals(serializeCookie("id", "1", { prefix: "host" }), "__Host-id=1; Path=/; Secure");
+    assertEquals(serializeCookie("id", "1", { prefix: "secure", path: "/app", domain: "example.com" }),
+        "__Secure-id=1; Domain=example.com; Path=/app; Secure");
+    assertEquals(serializeCookie("id", "1", { expires: new Date(Date.UTC(2030, 0, 1)), secure: true, sameSite: "None", partitioned: true }),
+        "id=1; Expires=Tue, 01 Jan 2030 00:00:00 GMT; Path=/; Secure; SameSite=None; Partitioned");
+    assertThrows(() => serializeCookie("bad name", "x"), TypeError);
+    assertThrows(() => serializeCookie("id", "x", { prefix: "host", domain: "example.com" }), TypeError);
+    assertThrows(() => serializeCookie("id", "x", { sameSite: "none" }), TypeError);
+    assertThrows(() => serializeCookie("id", "x", { sameSite: "sometimes" }), TypeError);
+    assertThrows(() => serializeCookie("id", "x", { path: "/a;b" }), TypeError);
 });

@@ -342,3 +342,87 @@ export function serve(opts, fetch) {
     if (opts.onListen) opts.onListen(server);
     return server;
 }
+
+// ---- cookies ----
+
+const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const SAME_SITE = { strict: "Strict", lax: "Lax", none: "None" };
+
+// getCookie(req) returns every cookie as an object; getCookie(req, name) one
+// value or undefined. Values are percent-decoded when they decode cleanly.
+export function getCookie(req, name) {
+    const header = req.headers.get("cookie");
+    const all = {};
+    if (header) {
+        for (const part of header.split(";")) {
+            const eq = part.indexOf("=");
+            if (eq < 0) continue;
+            const key = part.slice(0, eq).trim();
+            if (!key || Object.prototype.hasOwnProperty.call(all, key)) continue; // first one wins, like browsers send most specific first
+            let value = part.slice(eq + 1).trim();
+            if (value.length > 1 && value[0] === '"' && value.at(-1) === '"') value = value.slice(1, -1);
+            try { value = decodeURIComponent(value); } catch {}
+            all[key] = value;
+        }
+    }
+    return name === undefined ? all : all[name];
+}
+
+// The Set-Cookie value for name=value. Options: path (default "/"), domain,
+// maxAge (seconds), expires (Date), httpOnly, secure, sameSite ("strict" |
+// "lax" | "none"), partitioned, and prefix ("secure" | "host"), which adds the
+// __Secure- / __Host- prefix and enforces its rules.
+export function serializeCookie(name, value, options = {}) {
+    name = String(name);
+    if (!COOKIE_NAME.test(name)) throw new TypeError(`invalid cookie name ${name}`);
+    const o = { path: "/", ...options };
+    if (o.prefix === "secure") { name = "__Secure-" + name; o.secure = true; }
+    else if (o.prefix === "host") {
+        name = "__Host-" + name;
+        if (o.domain !== undefined || o.path !== "/") throw new TypeError("__Host- cookies need path / and no domain");
+        o.secure = true;
+    } else if (o.prefix !== undefined) throw new TypeError("cookie prefix must be \"secure\" or \"host\"");
+    let out = name + "=" + encodeURIComponent(String(value));
+    if (o.maxAge !== undefined) {
+        if (!Number.isFinite(o.maxAge)) throw new TypeError("cookie maxAge must be a number of seconds");
+        out += "; Max-Age=" + Math.floor(o.maxAge);
+    }
+    if (o.expires !== undefined) {
+        if (!(o.expires instanceof Date) || isNaN(o.expires)) throw new TypeError("cookie expires must be a valid Date");
+        out += "; Expires=" + o.expires.toUTCString();
+    }
+    if (o.domain !== undefined) {
+        if (/[;\s]/.test(o.domain)) throw new TypeError("invalid cookie domain");
+        out += "; Domain=" + o.domain;
+    }
+    if (o.path) {
+        if (/[;\x00-\x1f]/.test(o.path)) throw new TypeError("invalid cookie path");
+        out += "; Path=" + o.path;
+    }
+    if (o.httpOnly) out += "; HttpOnly";
+    if (o.secure) out += "; Secure";
+    if (o.sameSite !== undefined) {
+        const sameSite = SAME_SITE[String(o.sameSite).toLowerCase()];
+        if (!sameSite) throw new TypeError("cookie sameSite must be strict, lax or none");
+        if (sameSite === "None" && !o.secure) throw new TypeError("sameSite none needs secure");
+        out += "; SameSite=" + sameSite;
+    }
+    if (o.partitioned) {
+        if (!o.secure) throw new TypeError("partitioned cookies need secure");
+        out += "; Partitioned";
+    }
+    return out;
+}
+
+const cookieHeaders = (target) => target instanceof Response ? target.headers : target;
+
+// Append a Set-Cookie header to a Response or Headers object.
+export function setCookie(target, name, value, options) {
+    cookieHeaders(target).append("set-cookie", serializeCookie(name, value, options));
+    return target;
+}
+
+// Expire a cookie. Pass the same path/domain/prefix it was set with.
+export function deleteCookie(target, name, options = {}) {
+    return setCookie(target, name, "", { ...options, maxAge: 0, expires: new Date(0) });
+}
