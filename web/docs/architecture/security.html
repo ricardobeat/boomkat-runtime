@@ -43,6 +43,11 @@
       Grants come only from the person running <code>bkr</code>: flags, or a config file they name (<code>-P</code> for the <code>boomkat.toml</code> beside the script, <code>--config</code> for any other). A config file next to a script is never read on its own, so a downloaded project cannot grant itself access. The one default grant is read and write access to the working directory.
     </p>
 
+    <h2>Module imports</h2>
+    <p>
+      An import reads a file, and with import attributes (<code>json</code>, <code>text</code>, <code>bytes</code>) it hands the contents to the script. Modules under the entry script's directory import freely, since that tree is the app's own code; any other path needs a <code>read</code> grant, and a <code>--deny-read</code> applies inside the tree too. A refused import throws a <code>PERMISSION_DENIED</code> error whether or not the file exists.
+    </p>
+
     <h2>DNS rebinding and private network protection</h2>
     <p>
       Outbound connections check permissions twice: once against the requested hostname and port before DNS resolution, and again against every IP address returned by <code>getaddrinfo</code>.

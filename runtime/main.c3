@@ -294,10 +294,63 @@ const Native[] CORE_NATIVES = {
 
 // Built-ins are defined up front; anything else is a file, by path or
 // relative to its importer. A bare name that is not a built-in is an error.
+//
+// Imports are reads: with import attributes (json, text, bytes) they hand a
+// file's contents to the script. The entry script's directory tree holds the
+// app's own modules and imports freely; anything else needs a read grant.
+// Candidates are probed as the engine's default reader does (exact name, the
+// .ts twin of a .js name, then extensions), each checked on its real path.
 fn char[]? read_module(String name, void* udata) {
     if (!name.starts_with("/")) return MODULE_NOT_FOUND~;
-    if (g_runtime.worker && !check_path(READ, canonical(name))) return MODULE_NOT_FOUND~;
-    return boomkat::read_module_file(name);
+    @pool() {
+        List{String} candidates;
+        candidates.tinit();
+        candidates.push(name);
+        foreach (pair : TS_TWINS) {
+            if (name.ends_with(pair[0])) candidates.push(string::tformat("%s%s", name[:name.len - pair[0].len], pair[1]));
+        }
+        foreach (ext : PROBE_EXTS) candidates.push(string::tformat("%s%s", name, ext));
+        foreach (c : candidates) {
+            String real = canonical(c);
+            if (!can_import(real)) {
+                park_error("PERMISSION_DENIED", string::tformat("read access to \"%s\" denied; run with --allow-read", c));
+                return MODULE_NOT_FOUND~;
+            }
+            char[]? data = file::load(mem, real);
+            if (catch data) continue;
+            if (!data.len) {
+                free(data.ptr);
+                return MODULE_NOT_FOUND~;
+            }
+            return data;
+        }
+    };
+    return MODULE_NOT_FOUND~;
+}
+
+const String[2][3] TS_TWINS = { { ".js", ".ts" }, { ".mjs", ".mts" }, { ".cjs", ".cts" } };
+const String[6] PROBE_EXTS = { ".ts", ".mts", ".cts", ".js", ".mjs", ".cjs" };
+
+// The entry script's directory, canonical. Set once by parse_args, before
+// any worker thread starts, and shared by all of them.
+String g_module_root;
+
+fn bool can_import(String real) {
+    if (grant(READ).denies(READ, real, -1)) return false;
+    return path_match(g_module_root, real) || check_path(READ, real);
+}
+
+// Leaves an error for the engine to throw in place of "Cannot find module".
+fn void park_error(String code, String message) {
+    JsValue? error = system_error(code, message);
+    if (catch error) return;
+    defer g_runtime.rt.release(error);
+    TVal tv;
+    if (!g_runtime.rt.load(error, &tv)) return;
+    Heap* h = g_runtime.rt.rt.heap;
+    h.shade_root_tval(tv);
+    h.error_value = tv;
+    h.has_error = true;
 }
 
 faultdef MODULE_NOT_FOUND, USAGE;
@@ -419,6 +472,8 @@ fn void? parse_args(String[] argv) {
     if (i >= argv.len) return USAGE~;
     if (g_runtime.http_processes && (g_runtime.http_workers > 1 || g_testing || g_repl)) return USAGE~;
     g_runtime.main = absolute(argv[i]).copy(mem);
+    String entry_dir = g_runtime.main[:g_runtime.main.rindex_of_char('/')!!];
+    g_module_root = canonical(entry_dir.len ? entry_dir : "/").copy(mem);
     g_runtime.args.init(mem);
     foreach (a : argv[i + 1..]) g_runtime.args.push(a);
 

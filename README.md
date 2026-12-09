@@ -544,6 +544,9 @@ env = ["APP_*"]
 run = ["git"]
 ```
 
+Imports are reads too: modules under the entry script's directory import
+freely, anything else needs a read grant.
+
 A grant by name covers the public addresses it resolves to; reaching a
 loopback or private address needs that address granted, so a hostile DNS answer
 cannot turn `example.com` into the local network. Paths are canonicalized

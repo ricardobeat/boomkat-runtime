@@ -421,10 +421,7 @@ fn void js_worker_start(JsCtx ctx, void* user) {
             "://"
         )) return ctx.throw_error(TYPE, "Worker requires a local module path");
         String filename = absolute(requested, g_runtime.main[:g_runtime.main.rindex_of_char('/')!!]);
-        if (!check_path(
-            READ,
-            canonical(filename)
-        )) return ctx.throw_coded("PERMISSION_DENIED", "Worker module read access denied");
+        if (!can_import(canonical(filename))) return ctx.throw_coded("PERMISSION_DENIED", "Worker module read access denied");
         if (g_runtime.closing) return ctx.throw_error(ERROR, "Runtime is closing");
         WorkerThread*? worker = start_worker(filename, ctx.arg(1).as_string() ?? "");
         if (catch err = worker) return ctx.throw_error(
