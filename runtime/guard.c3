@@ -37,6 +37,10 @@ fn void on_rejection(JsRuntime* rt, ulong id, JsValue promise, JsValue reason, b
 // global "unhandledrejection" event; unless a listener prevents its default,
 // the process ends, as in Deno.
 fn void flush_rejections() {
+    // unhandledrejection listeners are script code: the time limit covers
+    // them, also when no turn is open around this call.
+    bool started = begin_dispatch();
+    defer end_dispatch(started);
     while (g_runtime.rejections.len()) {
         ulong id    = g_runtime.rejections.keys(tmem)[0];
         Rejection r = g_runtime.rejections.get(id)!!;
@@ -47,7 +51,11 @@ fn void flush_rejections() {
         }
         JsValue[2] args    = { r.reason, r.promise };
         JsValue? prevented = g_runtime.rt.call(g_runtime.unhandled, args[..]);
-        if (catch prevented) {
+        if (catch err = prevented) {
+            if (err == boomkat::INTERRUPTED) {
+                (void)dispatch_error(err);
+                return;
+            }
             report_uncaught();
             continue;
         }
