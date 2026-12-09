@@ -22,7 +22,7 @@ fn String dirent_name(Dirent* e) => ((ZString)&e.tail[env::DARWIN ? 3 : 1]).str_
 
 extern fn CInt fstat(CInt fd, Stat* st) @cname("fstat64");
 extern fn CInt open(ZString path, CInt flags, ...);
-extern fn CInt mkdir(ZString path, ushort mode);
+extern fn CInt mkdirat(CInt dirfd, ZString path, ushort mode);
 extern fn CInt unlink(ZString path);
 extern fn void* opendir(ZString path);
 extern fn void* fdopendir(CInt fd);
@@ -213,19 +213,34 @@ fn void list_dir(FsTask* f) {
     out.free();
 }
 
+// mkdir without following a link anywhere in the path: the parent is opened
+// with no-follow and the directory made inside it, so a link swapped in after
+// the permission check cannot send it elsewhere. Returns 0 or an errno.
+fn CInt mkdir_nofollow(String path) {
+    while (path.len > 1 && path[^1] == '/') path = path[:^1];
+    sz slash = path.rindex_of_char('/') ?? -1;
+    String parent = slash < 0 ? "." : slash == 0 ? "/" : path[:slash];
+    String name = path[slash + 1..];
+    CInt dir = open(parent.zstr_tcopy(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (dir < 0) return libc::errno();
+    CInt err = mkdirat(dir, name.zstr_tcopy(), 0o777) == 0 ? 0 : libc::errno();
+    libc::close(dir);
+    return err;
+}
+
 fn CInt mkdir_all(String path) {
-    if (mkdir(path.zstr_tcopy(), 0o777) == 0) return 0;
-    CInt err = libc::errno();
+    CInt err = mkdir_nofollow(path);
+    if (!err) return 0;
     if (err == Errno.EEXIST) {
         Stat st;
-        return libc::stat(path.zstr_tcopy(), &st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFDIR ? 0 : err;
+        return lstat_nofollow(path, &st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFDIR ? 0 : err;
     }
     if (err != Errno.ENOENT) return err;
     sz slash = path.rindex_of_char('/') ?? 0;
     if (slash <= 0) return err;
     CInt up = mkdir_all(path[:slash]);
     if (up) return up;
-    return mkdir(path.zstr_tcopy(), 0o777) == 0 ? 0 : libc::errno();
+    return mkdir_nofollow(path);
 }
 
 fn CInt remove_all(String path, bool recursive) {
@@ -266,7 +281,7 @@ fn void fs_work(Task* t) {
             if (f.fd < 0) f.err = libc::errno();
         case STAT: stat_path(f);
         case LIST: list_dir(f);
-        case MKDIR: f.err = f.flag ? mkdir_all(f.path) : (mkdir(f.path.zstr_tcopy(), 0o777) == 0 ? 0 : libc::errno());
+        case MKDIR: f.err = f.flag ? mkdir_all(f.path) : mkdir_nofollow(f.path);
         case REMOVE: f.err = remove_all(f.path, f.flag);
         case RENAME: f.err = rename_nofollow(f.path, f.path2) == 0 ? 0 : libc::errno();
     }
