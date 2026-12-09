@@ -135,6 +135,8 @@ declare module "http" {
         fetch?: (request: Request, server: Server) => Response | Promise<Response>;
         error?: (error: unknown) => Response | Promise<Response>;
         onListen?: (server: Server) => void;
+        /** Bytes one request body may hold; a larger body gets 413. Defaults to 16 MiB. */
+        maxRequestBodySize?: number;
     }
     export function serve(options: ServeOptions): Server;
     export function serve(fetch: (request: Request, server: Server) => Response | Promise<Response>): Server;
