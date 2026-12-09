@@ -148,8 +148,10 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps, extra) {
             });
         } catch (error) {
             if (error && error.code === "PERMISSION_DENIED") return new Response("Forbidden", { status: 403 });
-            const message = error && error.message !== undefined ? error.message : String(error);
-            return new Response("Internal Server Error: " + message, { status: 500 });
+            // The message names paths on this machine (a transpile error
+            // quotes the file): it goes to the log, not to the client.
+            console.error(`${pathname}:`, error);
+            return new Response("Internal Server Error", { status: 500 });
         }
     };
 }
