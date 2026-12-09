@@ -162,7 +162,14 @@ fn void js_op(JsCtx ctx, void* user) {
             ctx.number(id), ctx.arg(1), ctx.arg(2), ctx.arg(3), ctx.arg(4),
             ctx.arg(5), ctx.arg(6), ctx.arg(7), ctx.arg(8),
         };
-        if (catch ctx.call(ctx.arg(0), args[..])) {
+        // The operation may settle before it returns (a refused permission,
+        // a bad descriptor). Run it one level deeper so that settle() does not
+        // drain microtasks and flush rejections from inside this call: the
+        // caller has not had the promise yet, so nothing could handle it.
+        g_runtime.depth++;
+        bool failed = !@ok(ctx.call(ctx.arg(0), args[..]));
+        g_runtime.depth--;
+        if (failed) {
             if (try pending = g_runtime.pending_ops.get(id)) {
                 g_runtime.pending_ops.remove(id);
                 g_runtime.rt.release_deferred(pending);
