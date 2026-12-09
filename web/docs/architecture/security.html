@@ -58,7 +58,10 @@
       Outbound connections check permissions twice: once against the requested hostname and port before DNS resolution, and again against every IP address returned by <code>getaddrinfo</code>.
     </p>
     <p>
-      A hostname grant like <code>--allow-net=example.com</code> only covers public IP addresses. If DNS resolves that hostname to a loopback, link-local, or private range (<code>127.0.0.0/8</code>, <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code>, <code>192.168.0.0/16</code>, <code>169.254.0.0/16</code>, <code>::1</code>, <code>fe80::/10</code>, <code>fc00::/7</code>), the connection is rejected unless that internal address (or <code>localhost</code> for loopback) was explicitly granted.
+      A hostname grant like <code>--allow-net=example.com</code> only covers public IP addresses. If DNS resolves that hostname to anything but a public unicast address (loopback and <code>0.0.0.0/8</code>, <code>10.0.0.0/8</code>, <code>100.64.0.0/10</code>, <code>169.254.0.0/16</code>, <code>172.16.0.0/12</code>, <code>192.0.0.0/24</code>, <code>192.168.0.0/16</code>, <code>198.18.0.0/15</code>, multicast and reserved ranges, <code>::</code>, <code>::1</code>, <code>fc00::/7</code>, <code>fe80::/10</code>, <code>fec0::/10</code>, <code>ff00::/8</code>), the connection is rejected unless that internal address (or <code>localhost</code> for loopback) was explicitly granted. IPv6 forms that carry an IPv4 address (<code>::ffff:a.b.c.d</code>, NAT64, 6to4) are judged by that address.
+    </p>
+    <p>
+      Deny rules are checked against every resolved address before any allow rule, and against each name the address goes by: <code>--deny-net=127.0.0.1</code> also refuses <code>::ffff:127.0.0.1</code>, and denying loopback also refuses <code>0.0.0.0</code> and <code>::</code>, which reach the same host. Host names match case-insensitively and with or without a trailing dot.
     </p>
 
     <h2>Path canonicalization and symlink refusal</h2>

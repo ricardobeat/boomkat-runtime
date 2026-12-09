@@ -110,6 +110,7 @@ fn bool has_nul(String s) => @ok(s.index_of_char('\0'));
 
 fn PermState query(Perm p, String item = "", int port = -1) {
     if (has_nul(item)) return DENIED;
+    if (p == NET) item = normalize_host(item);
     Grant* g = grant(p);
     if (item.len) {
         if (g.denies(p, item, port)) return DENIED;
@@ -123,6 +124,7 @@ fn PermState query(Perm p, String item = "", int port = -1) {
 // ---- checking ----
 
 fn bool check(Perm p, String item, int port = -1) {
+    if (p == NET) item = normalize_host(item);
     switch (query(p, item, port)) {
         case GRANTED: return true;
         case DENIED: return false;
@@ -166,31 +168,89 @@ fn bool ask(Perm p, String item, int port) {
 fn bool check_net(String host, int port) => check(NET, host, port);
 
 fn bool check_net_addr(String host, String ip, int port) {
-    if (grant(NET).all && !grant(NET).deny.len()) return true;
-    if (host == ip || !is_internal(ip)) return !grant(NET).denies(NET, ip, port);
-    if (host == "localhost" && is_loopback(ip)) return true;
+    Ip a = parse_ip(ip) ?? (Ip) { .v6 = true };
+    // Deny rules come first and see every name the address goes by.
+    if (denies_addr(ip, a, port)) return false;
+    if (grant(NET).all) return true;
+    if (host == ip || !a.internal()) return true;
+    if (normalize_host(host) == "localhost" && a.loopback()) return true;
     return check(NET, ip, port);
 }
 
-fn bool is_loopback(String ip) => ip.starts_with("127.") || ip == "::1";
-
-fn bool is_internal(String ip) {
-    if (is_loopback(
-        ip
-    ) || ip.starts_with(
-        "10."
-    ) || ip.starts_with(
-        "192.168."
-    ) || ip.starts_with(
-        "169.254."
-    ) || ip == "0.0.0.0" || ip == "::" || ip.starts_with("fe80:") || ip.starts_with("fc") || ip.starts_with("fd")) {
-        return true;
+fn bool denies_addr(String ip, Ip a, int port) {
+    Grant* g = grant(NET);
+    if (g.denies(NET, ip, port)) return true;
+    if (try v4 = a.v4()) {
+        if (g.denies(NET, string::tformat("%d.%d.%d.%d", v4[0], v4[1], v4[2], v4[3]), port)) return true;
     }
-    if (ip.starts_with("172.")) {
-        int second = ip[4..].tsplit(".")[0].to_int() ?? 0;
-        return second >= 16 && second < 32;
+    // 0.0.0.0 and :: reach this host, as loopback does.
+    if (a.loopback()) {
+        foreach (name : (String[]) { "localhost", "127.0.0.1", "::1" }) if (g.denies(NET, name, port)) return true;
     }
     return false;
+}
+
+// Names are matched the way DNS reads them: case-blind, trailing dot or not.
+fn String normalize_host(String host) {
+    String h = host.ends_with(".") && host.len > 1 ? host[:host.len - 1] : host;
+    foreach (c : h) if (c.is_upper()) return h.to_lower_tcopy();
+    return h;
+}
+
+// ---- addresses ----
+
+extern fn CInt inet_pton(CInt af, ZString src, void* dst);
+
+struct Ip {
+    bool v6;
+    char[16] b; // IPv4 in the first four bytes
+}
+
+fn Ip? parse_ip(String text) {
+    Ip a;
+    ZString z = text.zstr_tcopy();
+    if (inet_pton(AF_INET, z, &a.b) == 1) return a;
+    a.v6 = true;
+    if (inet_pton(AF_INET6, z, &a.b) == 1) return a;
+    return NOT_AN_IP~;
+}
+
+faultdef NOT_AN_IP;
+
+// The IPv4 address an IPv6 one carries: mapped (::ffff:a.b.c.d), compatible
+// (::a.b.c.d), NAT64 (64:ff9b::a.b.c.d) or 6to4 (2002:aabb:ccdd::).
+fn char[4]? Ip.v4(&self) {
+    char[] b = self.b[..];
+    if (!self.v6) return { b[0], b[1], b[2], b[3] };
+    bool zero10 = true;
+    for (int i = 0; i < 10; i++) zero10 &= b[i] == 0;
+    bool mapped = zero10 && b[10] == 0xff && b[11] == 0xff;
+    bool compat = zero10 && b[10] == 0 && b[11] == 0 && (b[12] | b[13]) != 0;
+    bool nat64  = b[0] == 0 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b;
+    for (int i = 4; nat64 && i < 12; i++) nat64 &= b[i] == 0;
+    if (mapped || compat || nat64) return { b[12], b[13], b[14], b[15] };
+    if (b[0] == 0x20 && b[1] == 0x02) return { b[2], b[3], b[4], b[5] };
+    return NOT_AN_IP~;
+}
+
+fn bool Ip.loopback(&self) {
+    if (try v4 = self.v4()) return v4[0] == 127 || v4[0] == 0;
+    bool zero15 = true;
+    for (int i = 0; i < 15; i++) zero15 &= self.b[i] == 0;
+    return zero15 && self.b[15] <= 1; // :: and ::1
+}
+
+// Loopback, private, link-local, shared (CGNAT), benchmarking, multicast and
+// reserved ranges: anything that is not a public unicast address.
+fn bool Ip.internal(&self) {
+    if (self.loopback()) return true;
+    if (try a = self.v4()) {
+        return a[0] == 10 || (a[0] == 100 && (a[1] & 0xC0) == 64) || (a[0] == 169 && a[1] == 254)
+            || (a[0] == 172 && (a[1] & 0xF0) == 16) || (a[0] == 192 && a[1] == 168)
+            || (a[0] == 192 && a[1] == 0 && a[2] == 0) || (a[0] == 198 && (a[1] & 0xFE) == 18) || a[0] >= 224;
+    }
+    char[] b = self.b[..];
+    return (b[0] & 0xFE) == 0xFC || (b[0] == 0xFE && (b[1] & 0x80) == 0x80) || b[0] == 0xFF;
 }
 
 // `path` must already be canonical (see canonical()).
@@ -219,7 +279,7 @@ fn void revoke(Perm p, String item) {
         g.location_allow.clear();
         return;
     }
-    g.deny.push(item.copy(mem));
+    g.deny.push((p == NET ? item.to_lower_tcopy() : item).copy(mem));
     if (p == READ || p == WRITE) g.location_deny.push(item.copy(mem));
 }
 
@@ -387,7 +447,7 @@ fn Perm? perm_named(String name) {
 }
 
 fn void add_entry(Perm p, List{String}* list, String item, String base) {
-    String e = item;
+    String e = p == NET ? item.to_lower_tcopy() : item;
     if (p == READ || p == WRITE) {
         Grant* g                = grant(p);
         List{String}* locations = list == &g.deny ? &g.location_deny : &g.location_allow;
