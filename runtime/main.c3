@@ -395,10 +395,11 @@ fn void? boot() {
     g_runtime.rt.exec($embed("js/worker.js"), "<worker>")!;
     g_runtime.rt.exec(FETCH, "<fetch>")!;
     g_runtime.rt.exec($embed("js/websocket.js"), "<websocket>")!;
-    foreach (b : BUILTINS) g_runtime.rt.define_module(b.name, b.source)!;
+    define_internal_module()!;
+    foreach (b : BUILTINS) g_runtime.rt.define_module(b.name, internal_source(b.source))!;
     if (init_sqlite()) {
         install_natives(SQLITE_NATIVES)!;
-        g_runtime.rt.define_module("sqlite", $embed("js/sqlite.js"))!;
+        g_runtime.rt.define_module("sqlite", internal_source($embed("js/sqlite.js")))!;
     }
     g_runtime.system_error_proto = bk_get("systemErrorPrototype")!;
     g_runtime.pending_ops.init(mem);
@@ -419,6 +420,40 @@ fn void? boot() {
     init_ws()!;
     g_runtime.workers.init(mem);
     g_runtime.worker_event = bk_get("workerEvent")!;
+    // The boot scripts have taken the table; scripts must not reach it.
+    if (!g_expose_internals) g_runtime.rt.exec("delete globalThis.__bk;", "<boot>")!;
+}
+
+// ---- the internal module ----
+
+// Built-in modules take the native table by importing a module whose name is
+// random per process, so user code cannot name it: a script that could call
+// the natives directly would get around every check done in JS and could hand
+// them arguments the JS wrappers never pass. Boot scripts get the table while
+// it is still on the global, and boot deletes it after them.
+String g_internal_name;
+// --expose-internals keeps __bk on the global, for the runtime's own tests.
+bool g_expose_internals;
+
+fn void init_internal_name() {
+    char[16] raw;
+    arc4random_buf(&raw, raw.len);
+    DString name = dstring::new(mem);
+    name.append("bkr-internal:");
+    foreach (b : raw) name.appendf("%02x", b);
+    g_internal_name = name.str_view();
+}
+
+fn void? define_internal_module() {
+    TVal table;
+    if (!g_runtime.rt.load(g_runtime.bk, &table)) return boomkat::OUT_OF_MEMORY~;
+    char[][1] names = { "default" };
+    TVal[1] values = { table };
+    if (!esm::define_native_module(g_runtime.rt.rt.heap, g_internal_name, names[..], values[..])) return boomkat::OUT_OF_MEMORY~;
+}
+
+fn String internal_source(String source) {
+    return source.treplace("const bk = __bk;", string::tformat("import bk from \"%s\";", g_internal_name));
 }
 
 fn void usage() {
@@ -447,6 +482,10 @@ fn void? parse_args(String[] argv) {
         }
         if (a == "--no-sandbox") {
             g_sandbox = false;
+            continue;
+        }
+        if (a == "--expose-internals") {
+            g_expose_internals = true;
             continue;
         }
         if (a == "--jit") {
@@ -534,6 +573,7 @@ fn int main(String[] argv) {
         int status = bkr_process_supervise(native_args.ptr, (CInt)g_runtime.http_processes);
         if (status >= 0) return status;
     };
+    init_internal_name();
     if (catch err = boot()) {
         io::eprintfn("error: bootstrap failed: %s: %s", err, g_runtime.rt.last_error());
         return 1;

@@ -1,3 +1,4 @@
+const bk = __bk;
 export const sep = "/";
 export const delimiter = ":";
 
@@ -26,7 +27,7 @@ export function isAbsolute(p) { return p.startsWith("/"); }
 export function resolve(...parts) {
     let r = "";
     for (let i = parts.length - 1; i >= 0 && !r.startsWith("/"); i--) if (parts[i]) r = parts[i] + (r ? "/" + r : "");
-    if (!r.startsWith("/")) r = __bk.cwd() + (r ? "/" + r : "");
+    if (!r.startsWith("/")) r = bk.cwd() + (r ? "/" + r : "");
     const n = normalize(r);
     return n.length > 1 && n.endsWith("/") ? n.slice(0, -1) : n;
 }

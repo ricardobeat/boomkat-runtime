@@ -1,5 +1,6 @@
 // What crosses between C3 and JS: bytes, async op results, and the native
-// table JS sees as `__bk`.
+// table: `__bk` to the boot scripts, an internal module to the built-ins, and
+// out of reach of user code (see define_internal_module).
 module bkr;
 
 import boomkat;

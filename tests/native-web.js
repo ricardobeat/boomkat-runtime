@@ -1,3 +1,4 @@
+// Reaches the native table: run with --expose-internals.
 // Observable results are compared with native-web.expected.json. Pass "update"
 // (with --allow-write) to rewrite it after an intended change, or "stress" for
 // fewer GC-churn URLs.

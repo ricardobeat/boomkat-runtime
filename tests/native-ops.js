@@ -1,3 +1,4 @@
+// Reaches the native table: run with --expose-internals.
 import { readText, writeText, remove } from "file";
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const path = `/tmp/bkr-native-ops-${Date.now()}`;

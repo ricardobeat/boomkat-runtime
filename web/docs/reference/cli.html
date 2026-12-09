@@ -135,6 +135,7 @@
           <tr id="flag-time-limit"><td><code>--time-limit=&lt;ms&gt;</code></td><td>Interrupt any synchronous JS turn or SQLite query that runs longer than <code>&lt;ms&gt;</code> milliseconds. HTTP requests return <code>500</code>; other turns exit with status <code>1</code>.</td></tr>
           <tr id="flag-http-workers"><td><code>--http-workers=&lt;1..64&gt;</code></td><td>Run <code>N</code> in-process server VMs behind one listener, handing accepted connections round-robin.</td></tr>
           <tr id="flag-http-processes"><td><code>--http-processes=&lt;1..64&gt;</code></td><td>Run <code>N</code> worker processes behind a native TCP acceptor that passes sockets over <code>SCM_RIGHTS</code>.</td></tr>
+          <tr id="flag-expose-internals"><td><code>--expose-internals</code></td><td>Leave the native table on the global as <code>__bk</code>, for the runtime's own tests. Scripts can then call natives directly, so never use it for code you do not trust.</td></tr>
           <tr id="flag-jit"><td><code>--jit</code></td><td>Enable native JIT compilation on binaries built with <code>SLJIT</code>.</td></tr>
         </tbody>
       </table>

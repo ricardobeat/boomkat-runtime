@@ -15,7 +15,7 @@ def run(script, flags=(), args=(), expected=0):
     assert "ERROR: AddressSanitizer" not in result.stderr, result.stderr
     return result
 
-run(ROOT / "tests/sqlite.js", ["--no-sandbox", "--no-prompt"])
+run(ROOT / "tests/sqlite.js", ["--no-sandbox", "--no-prompt", "--expose-internals"])
 with tempfile.TemporaryDirectory(prefix="bkr-sqlite-") as directory:
     path = Path(directory) / "db.sqlite"
     grants = ["--no-sandbox", "--no-prompt", f"--allow-read={directory}", f"--allow-write={directory}"]
@@ -56,7 +56,7 @@ if sys.platform == "darwin":
             if mode == "missing": command.append("-DSQLITE_TEST_MISSING")
             subprocess.run(command, check=True, capture_output=True)
             environment = dict(os.environ, DYLD_INSERT_LIBRARIES=str(library))
-            result = subprocess.run([str(BIN), "--no-sandbox", "--no-prompt", str(ROOT / "tests/sqlite-unavailable.js")],
+            result = subprocess.run([str(BIN), "--no-sandbox", "--no-prompt", "--expose-internals", str(ROOT / "tests/sqlite-unavailable.js")],
                                     env=environment, capture_output=True, text=True, timeout=20)
             assert result.returncode == 0, mode + ": " + result.stdout + result.stderr
             assert "sqlite unavailable: passed" in result.stdout, result.stdout
