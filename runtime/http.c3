@@ -1212,6 +1212,7 @@ fn void js_serve(JsCtx ctx, void* udata) {
         int port    = ctx.arg(2).as_int(8080);
         String cert = ctx.arg(3).as_string() ?? "";
         String key  = ctx.arg(4).as_string() ?? "";
+        if (port < 0 || port > 65535) return ctx.throw_error(RANGE, "port must be 0 to 65535");
         bool use_tls = cert.len > 0;
         if (use_tls != (key.len > 0)) return ctx.throw_error(TYPE, "tls needs both a cert and a key file");
         Server* parent = g_runtime.worker ? g_runtime.worker.http_server : null;

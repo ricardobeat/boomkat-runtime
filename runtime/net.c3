@@ -371,6 +371,9 @@ fn void js_listen(JsCtx ctx, void* udata) {
     @pool() {
         String host = ctx.arg(0).as_string() ?? "0.0.0.0";
         int port    = ctx.arg(1).as_int(0);
+        // Out of range, a port would wrap to another one in the socket call,
+        // past the grant that named it.
+        if (port < 0 || port > 65535) return ctx.throw_error(RANGE, "port must be 0 to 65535");
         if (!check_net(host, port)) {
             ctx.throw_coded("PERMISSION_DENIED", denied_msg(host, port));
             return;
