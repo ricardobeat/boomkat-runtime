@@ -383,10 +383,11 @@ fn bool sql_attach_allowed(ZString name) {
     @pool() {
         String target = absolute(path);
         String[] suffixes = { "", "-journal", "-wal", "-shm" };
+        // SQLite follows links, so each file is checked where it really is.
         // Stop at the first refusal, so an interactive user is asked once.
         foreach (suffix : suffixes) {
-            String file = string::tformat("%s%s", target, suffix);
-            if (!check_path_location(READ, file) || !check_path_location(WRITE, file)) return false;
+            String file = canonical_absolute(string::tformat("%s%s", target, suffix));
+            if (!check_path(READ, file) || !check_path(WRITE, file)) return false;
         }
     };
     return true;
@@ -437,15 +438,15 @@ fn bool sql_access(JsCtx ctx, String database, bool readonly) {
     if (database == ":memory:") return true;
     String[] suffixes = { "", "-journal", "-wal", "-shm" };
     foreach (suffix : suffixes) {
-        String path   = string::tformat("%s%s", database, suffix);
-        // Grants apply to the normalized pathname, including existing links.
-        // Validate once at open; the handle retains that access capability.
-        String target = path;
-        if (!check_path_location(READ, target)) {
+        // SQLite follows links, for the database and for the files beside
+        // it, so each is checked where it really is. Validate once at open;
+        // the handle retains that access capability.
+        String target = canonical_absolute(string::tformat("%s%s", database, suffix));
+        if (!check_path(READ, target)) {
             sql_throw(ctx, "PERMISSION_DENIED", denied_path(READ, target));
             return false;
         }
-        if (!readonly && !check_path_location(WRITE, target)) {
+        if (!readonly && !check_path(WRITE, target)) {
             sql_throw(ctx, "PERMISSION_DENIED", denied_path(WRITE, target));
             return false;
         }
@@ -461,7 +462,7 @@ fn void js_sqlite_open(JsCtx ctx, void* user) {
             "file:"
         )) return ctx.throw_error(TYPE, "use a file path or :memory:, not a SQLite URI");
         bool readonly = ctx.arg(1).as_bool() ?? false;
-        String path   = raw == ":memory:" ? raw : absolute(raw);
+        String path   = raw == ":memory:" ? raw : canonical(raw);
         if (!sql_access(ctx, path, readonly)) return;
         SqlDatabase* db = mem::new(SqlDatabase);
         bool opened;

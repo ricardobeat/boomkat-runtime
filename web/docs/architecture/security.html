@@ -77,7 +77,7 @@
 
     <h2>SQLite confinement</h2>
     <p>
-      Opening a file database checks read (and, unless <code>readonly: true</code>, write) permissions for the normalized database path plus its <code>-journal</code>, <code>-wal</code>, and <code>-shm</code> sidecars. Every connection installs a SQLite authorizer callback and forces <code>PRAGMA temp_store=MEMORY</code>, blocking <code>ATTACH DATABASE</code>, <code>VACUUM INTO</code>, <code>load_extension()</code>, and temp-directory changes so SQL cannot read or write outside the checked path.
+      Opening a file database checks read (and, unless <code>readonly: true</code>, write) permissions for the real path of the database and of its <code>-journal</code>, <code>-wal</code>, and <code>-shm</code> sidecars, since SQLite follows links. <code>ATTACH</code> targets are checked the same way. Every connection installs a SQLite authorizer callback and forces <code>PRAGMA temp_store=MEMORY</code>, blocking <code>ATTACH DATABASE</code>, <code>VACUUM INTO</code>, <code>load_extension()</code>, and temp-directory changes so SQL cannot read or write outside the checked path.
     </p>
 
     <h2>OS sandbox</h2>

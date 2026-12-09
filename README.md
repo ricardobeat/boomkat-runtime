@@ -406,10 +406,9 @@ try {
 Writable databases create missing files. File access requires read permission and,
 for writable connections, write permission for the database directory, including
 SQLite's `-journal`, `-wal`, and `-shm` sidecars. Permissions are checked once when
-opening the database, against the absolute, normalized pathname rather than a
-symlink's target. An open connection retains its access capability; later grant
-changes affect new connections. OS sandbox restrictions still apply. `:memory:`
-needs no file grants.
+opening the database, against the real path of each file, symlinks resolved. An
+open connection retains its access capability; later grant changes affect new
+connections. OS sandbox restrictions still apply. `:memory:` needs no file grants.
 
 `prepare(sql)` and its alias `query(sql)` each create one reusable statement.
 `inTransaction` reports whether the connection has an active transaction, including

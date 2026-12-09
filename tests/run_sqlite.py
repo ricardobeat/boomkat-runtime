@@ -25,19 +25,21 @@ with tempfile.TemporaryDirectory(prefix="bkr-sqlite-") as directory:
     # Granting just the main filename must not implicitly authorize sidecars.
     run(ROOT / "tests/sqlite-file.js", ["--no-sandbox", "--no-prompt", f"--allow-read={path}", f"--allow-write={path}"], [path, "deny"])
     run(ROOT / "tests/sqlite-file.js", grants, [Path(directory) / "revoked.sqlite", "revoke"])
-    # SQLite grants follow the link's location, not its target. Normalize '..'
-    # before checking the location so lexical traversal cannot widen the grant.
+    # SQLite follows links, so its grants apply where a link leads, as file
+    # grants do: a link inside a granted directory does not reach outside it.
     with tempfile.TemporaryDirectory(prefix="bkr-sqlite-outside-") as outside:
         target = Path(outside) / "target.sqlite"
         outside_grants = ["--no-sandbox", "--no-prompt", f"--allow-read={outside}", f"--allow-write={outside}"]
         run(ROOT / "tests/sqlite-file.js", outside_grants, [target, "create"])
         link = Path(directory) / "link.sqlite"
         link.symlink_to(target)
-        run(ROOT / "tests/sqlite-file.js", ["--no-sandbox", "--no-prompt", f"--allow-read={directory}"], [link, "readonly"])
-        run(ROOT / "tests/sqlite-file.js", ["--no-sandbox", "--no-prompt", f"--allow-read={directory}", f"--deny-read={link}"], [link, "deny"])
+        run(ROOT / "tests/sqlite-file.js", ["--no-sandbox", "--no-prompt", f"--allow-read={directory}"], [link, "deny"])
+        run(ROOT / "tests/sqlite-file.js", ["--no-sandbox", "--no-prompt", f"--allow-read={outside}"], [link, "readonly"])
+        run(ROOT / "tests/sqlite-file.js", ["--no-sandbox", "--no-prompt", f"--allow-read={outside}", f"--deny-read={target}"], [link, "deny"])
         writer = Path(directory) / "linked-write.js"
         writer.write_text('import {Database} from "sqlite"; import {args} from "process"; const db=new Database(args[0]); db.exec("INSERT INTO t VALUES (\'through link\')"); db.close();')
-        run(writer, grants, [link])
+        run(writer, grants, [link], expected=1)
+        run(writer, outside_grants, [link])
         import sqlite3
         with sqlite3.connect(target) as connection:
             assert connection.execute("SELECT v FROM t ORDER BY rowid").fetchall() == [("persisted",), ("through link",)]
