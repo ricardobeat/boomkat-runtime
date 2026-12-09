@@ -22,6 +22,10 @@ function indexOf(buf, needle, from = 0) {
 
 const CRLFCRLF = enc.encode("\r\n\r\n");
 const CRLF = enc.encode("\r\n");
+// A server sets how much a response makes the client hold: the head, a chunk
+// size line and the trailers are capped, and a chunk is passed on as it arrives.
+const MAX_HEAD = 64 * 1024;
+const MAX_LINE = 4 * 1024;
 // Bodies read the socket only while a consumer waits, which is also when the
 // unref'd connection keeps the process alive.
 const PULL_ON_DEMAND = { highWaterMark: 0 };
@@ -41,24 +45,22 @@ class Reader {
         this.buf = concat(this.buf, chunk);
         return true;
     }
-    async until(needle) {
+    async until(needle, max) {
         let from = 0;
         for (;;) {
             const i = indexOf(this.buf, needle, from);
             if (i >= 0) {
+                if (i > max) break;
                 const head = this.buf.subarray(0, i);
                 this.buf = this.buf.subarray(i + needle.length);
                 return head;
             }
+            // No match can start within max bytes any more.
+            if (this.buf.length >= max + needle.length) break;
             from = Math.max(0, this.buf.length - needle.length + 1);
             if (!(await this.fill())) throw new TypeError("connection closed before the response was complete");
         }
-    }
-    async take(n) {
-        while (this.buf.length < n) if (!(await this.fill())) throw new TypeError("connection closed mid-body");
-        const out = this.buf.subarray(0, n);
-        this.buf = this.buf.subarray(n);
-        return out;
+        throw new TypeError(`response line or head over ${max} bytes`);
     }
     async next() {
         if (this.buf.length > 0) {
@@ -68,6 +70,34 @@ class Reader {
         }
         return this.conn.read();
     }
+    // Up to n bytes, as soon as any are there.
+    async some(n) {
+        const chunk = await this.next();
+        if (chunk === null) throw new TypeError("connection closed mid-body");
+        if (chunk.length > n) this.buf = chunk.subarray(n);
+        return chunk.length > n ? chunk.subarray(0, n) : chunk;
+    }
+}
+
+// Aborting while the body is read closes the connection and errors the body
+// with the signal's reason, as the fetch standard does.
+function abortOnSignal(stream, signal, conn) {
+    const source = stream.getReader();
+    let onAbort;
+    const stop = () => signal.removeEventListener("abort", onAbort);
+    return new ReadableStream({
+        start(c) {
+            onAbort = () => { conn.close(); c.error(signal.reason); source.cancel(signal.reason).catch(() => {}); };
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+        },
+        async pull(c) {
+            let r;
+            try { r = await source.read(); } catch (e) { stop(); throw signal.aborted ? signal.reason : e; }
+            if (r.done) { stop(); c.close(); } else c.enqueue(r.value);
+        },
+        cancel(reason) { stop(); return source.cancel(reason); },
+    }, PULL_ON_DEMAND);
 }
 
 function bodyStream(reader, headers, method, status) {
@@ -79,23 +109,35 @@ function bodyStream(reader, headers, method, status) {
     }
     const te = (headers.get("transfer-encoding") || "").toLowerCase();
     if (te.includes("chunked")) {
+        let left = 0;
         return new ReadableStream({
             async pull(c) {
-                const line = dec.decode(await reader.until(CRLF));
-                const size = parseInt(line, 16);
-                if (!(size >= 0)) throw new TypeError("bad chunk size");
-                if (size === 0) {
-                    for (;;) if ((await reader.until(CRLF)).length === 0) break;
-                    return done(c);
+                if (left === 0) {
+                    const line = dec.decode(await reader.until(CRLF, MAX_LINE));
+                    const m = /^([0-9a-fA-F]{1,13})[ \t]*(;.*)?$/.exec(line);
+                    if (!m) throw new TypeError("bad chunk size");
+                    left = parseInt(m[1], 16);
+                    if (left === 0) {
+                        let trailers = 0;
+                        for (;;) {
+                            const t = await reader.until(CRLF, MAX_LINE);
+                            if (t.length === 0) break;
+                            if ((trailers += t.length) > MAX_HEAD) throw new TypeError("trailers too large");
+                        }
+                        return done(c);
+                    }
                 }
-                c.enqueue((await reader.take(size)).slice());
-                await reader.take(2);
+                const part = await reader.some(left);
+                left -= part.length;
+                c.enqueue(part.slice());
+                if (left === 0 && (await reader.until(CRLF, 0)).length !== 0) throw new TypeError("bad chunk end");
             },
             cancel: () => conn.close(),
         }, PULL_ON_DEMAND);
     }
     const length = headers.get("content-length");
     if (length !== null) {
+        if (!/^\d{1,15}$/.test(length.trim())) throw new TypeError("bad content-length");
         let left = Number(length);
         return new ReadableStream({
             async pull(c) {
@@ -122,11 +164,31 @@ function bodyStream(reader, headers, method, status) {
 
 const FRAMING = ["content-length", "transfer-encoding", "connection", "keep-alive", "te", "trailer", "upgrade"];
 
+// The operation's result, or the signal's reason as soon as it aborts; a
+// result that arrives after that goes to `discard`.
+function abortable(promise, signal, discard) {
+    if (!signal) return promise;
+    if (signal.aborted) {
+        promise.then(discard, () => {});
+        return Promise.reject(signal.reason);
+    }
+    return new Promise((resolve, reject) => {
+        let aborted = false;
+        const onAbort = () => { aborted = true; reject(signal.reason); };
+        signal.addEventListener("abort", onAbort, { once: true });
+        promise.then(
+            (value) => { signal.removeEventListener("abort", onAbort); if (aborted) discard(value); else resolve(value); },
+            (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+        );
+    });
+}
+
 async function requestOnce(url, method, headers, body, signal) {
     const tls = url.protocol === "https:";
     if (!tls && url.protocol !== "http:") throw new TypeError("unsupported protocol: " + url.protocol);
     const port = Number(url.port) || (tls ? 443 : 80);
-    const rid = await bk.op(bk.connect, url.hostname.replace(/^\[|\]$/g, ""), port, tls);
+    const rid = await abortable(bk.op(bk.connect, url.hostname.replace(/^\[|\]$/g, ""), port, tls), signal,
+        (late) => new bk.Handle(late).close());
     const conn = new bk.Handle(rid);
     const abort = () => conn.close();
     signal?.addEventListener("abort", abort, { once: true });
@@ -147,7 +209,7 @@ async function requestOnce(url, method, headers, body, signal) {
         await conn.write(enc.encode(head + "\r\n"));
         if (body !== null && body.length) await conn.write(body);
         const reader = new Reader(conn);
-        const text = dec.decode(await reader.until(CRLFCRLF));
+        const text = dec.decode(await reader.until(CRLFCRLF, MAX_HEAD));
         const lines = text.split("\r\n");
         const m = /^HTTP\/1\.[01] (\d{3}) ?(.*)$/.exec(lines[0]);
         if (!m) throw new TypeError("invalid HTTP response");
@@ -211,6 +273,7 @@ async function fetch(input, init = {}) {
             continue;
         }
         let stream = bodyStream(res.reader, res.headers, method, res.status);
+        if (stream && signal) stream = abortOnSignal(stream, signal, res.conn);
         const coding = CONTENT_CODINGS[(res.headers.get("content-encoding") || "").trim().toLowerCase()];
         if (stream && coding) stream = decoded(stream, coding);
         const out = new Response(stream, { status: res.status === 101 ? 200 : res.status, statusText: res.statusText, headers: res.headers });
