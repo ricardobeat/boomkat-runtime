@@ -16,13 +16,20 @@ enum CodecFormat : char {
 struct Codec {
     ZStream z;
     bool compress;
-    bool ended; // a decompressor saw the end of its stream
+    bool ended;     // a decompressor saw the end of its stream
+    bool finishing; // the caller has sent the last input
+    bool more;      // output is pending: push again with no input to get it
+    char[] pending; // input zlib has not read yet, owned (a JS buffer may change)
 }
 
 tlocal HashMap{ulong, Codec*} g_codecs;
 tlocal ulong g_codec_next;
 
 const usz CODEC_CHUNK = 64 * 1024;
+// One push returns at most this much. A few KiB of input can inflate to
+// gigabytes; the rest waits for the next push, so a reader that stops reading
+// stops the output.
+const sz CODEC_OUTPUT_MAX = 1024 * 1024;
 
 fn CInt window_bits(CodecFormat format) {
     switch (format) {
@@ -59,7 +66,9 @@ fn void js_zlib_new(JsCtx ctx, void* udata) {
 
 fn Codec* JsCtx.codec(self) => g_codecs.get((ulong)(self.arg(0).as_number() ?? 0)) ?? null;
 
-// zlibPush(id, bytes, finish) -> the output the input produced
+// zlibPush(id, bytes, finish) -> at most CODEC_OUTPUT_MAX bytes of the
+// output the input produced. While zlibMore(id) is true, push again with no
+// input for the rest.
 fn void js_zlib_push(JsCtx ctx, void* udata) {
     Codec* c = ctx.codec();
     if (!c) {
@@ -67,21 +76,30 @@ fn void js_zlib_push(JsCtx ctx, void* udata) {
         return;
     }
     char[] input = ctx.arg(1).bytes();
-    bool finish  = ctx.arg(2).as_bool() ?? false;
+    if (ctx.arg(2).as_bool() ?? false) c.finishing = true;
+    if (c.more && input.len) {
+        ctx.throw_error(TYPE, "the compression stream has output pending");
+        return;
+    }
     if (!c.compress && c.ended && input.len) {
         ctx.throw_error(TYPE, "data after the end of the compressed stream");
         return;
     }
+    // Resuming, next_in already points into c.pending.
+    bool resume = c.more;
+    if (!resume) {
+        c.z.next_in = input.ptr;
+        c.z.avail_in = (uint)input.len;
+    }
+    c.more = false;
     List{char} out;
     out.init(mem, CODEC_CHUNK);
     defer out.free();
-    c.z.next_in = input.ptr;
-    c.z.avail_in = (uint)input.len;
     char[CODEC_CHUNK] buf;
     for (;;) {
         c.z.next_out = &buf;
         c.z.avail_out = (uint)buf.len;
-        CInt flush = finish ? zlib::Z_FINISH : zlib::Z_NO_FLUSH;
+        CInt flush = c.finishing ? zlib::Z_FINISH : zlib::Z_NO_FLUSH;
         CInt rc = c.compress ? zlib::deflate(&c.z, flush) : zlib::inflate(&c.z, zlib::Z_NO_FLUSH);
         out.push_all(buf[:buf.len - c.z.avail_out]);
         if (rc == zlib::Z_STREAM_END) {
@@ -98,14 +116,34 @@ fn void js_zlib_push(JsCtx ctx, void* udata) {
             return;
         }
         // More output is pending only while zlib filled the whole buffer.
-        if (c.z.avail_out != 0 && c.z.avail_in == 0 && (!finish || !c.compress)) break;
+        if (c.z.avail_out != 0 && c.z.avail_in == 0 && (!c.finishing || !c.compress)) break;
         if (rc == zlib::Z_BUF_ERROR && c.z.avail_out != 0) break;
+        if (out.len() >= CODEC_OUTPUT_MAX) {
+            c.more = true;
+            break;
+        }
     }
-    if (finish && !c.compress && !c.ended) {
+    if (c.more && !resume && c.z.avail_in) {
+        // Keep what zlib has not read: the caller's buffer is not ours to hold.
+        c.pending = mem::new_array(char, c.z.avail_in);
+        c.pending[..] = c.z.next_in[:c.z.avail_in];
+        c.z.next_in = c.pending.ptr;
+    }
+    if (!c.more && c.pending.len) {
+        free(c.pending.ptr);
+        c.pending = {};
+    }
+    if (c.finishing && !c.more && !c.compress && !c.ended) {
         ctx.throw_error(TYPE, "the compressed stream ended early");
         return;
     }
     ctx.ret_bytes(copy_bytes(out.array_view()));
+}
+
+// zlibMore(id) -> whether output is pending
+fn void js_zlib_more(JsCtx ctx, void* udata) {
+    Codec* c = ctx.codec();
+    ctx.ret_bool(c != null && c.more);
 }
 
 // zlibEnd(id): releases the codec; safe to repeat
@@ -119,11 +157,13 @@ fn void js_zlib_end(JsCtx ctx, void* udata) {
     } else {
         zlib::inflate_end(&c.z);
     }
+    if (c.pending.len) free(c.pending.ptr);
     free(c);
 }
 
 const Native[] ZLIB_NATIVES = {
     { "zlibNew", &js_zlib_new, 2 },
     { "zlibPush", &js_zlib_push, 3 },
+    { "zlibMore", &js_zlib_more, 1 },
     { "zlibEnd", &js_zlib_end, 1 },
 };

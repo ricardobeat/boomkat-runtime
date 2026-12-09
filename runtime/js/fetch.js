@@ -296,23 +296,71 @@ function codec(format, compress) {
     return bk.zlibNew(f, compress);
 }
 
+// A codec as a writable side and a readable side. Output is made only as the
+// readable side is read: each write waits until its input has gone through,
+// and the codec gives at most 1 MiB per push, so a small compressed input
+// cannot fill memory faster than a consumer takes it.
 function codecStream(format, compress) {
     const id = codec(format, compress);
-    const end = () => bk.zlibEnd(id);
-    return new TransformStream({
-        transform(chunk, c) {
-            let out;
-            try { out = bk.zlibPush(id, bk.asBytes(chunk), false); } catch (e) { end(); throw e; }
-            if (out.length) c.enqueue(out);
-        },
-        flush(c) {
-            try {
-                const out = bk.zlibPush(id, new Uint8Array(0), true);
-                if (out.length) c.enqueue(out);
-            } finally { end(); }
-        },
-        cancel: end,
+    const EMPTY = new Uint8Array(0);
+    let ended = false;
+    const end = () => { if (!ended) { ended = true; bk.zlibEnd(id); } };
+    let input = null;      // { bytes, finish, done, fail } waiting for the reader
+    let wake = null;       // a pull waiting for input
+    const offer = (bytes, finish) => new Promise((done, fail) => {
+        input = { bytes, finish, done, fail };
+        if (wake) { wake(); wake = null; }
     });
+    const readable = new ReadableStream({
+        async pull(c) {
+            try {
+                for (;;) {
+                    if (ended) return;
+                    let out;
+                    if (bk.zlibMore(id)) {
+                        out = bk.zlibPush(id, EMPTY, false);
+                    } else if (input) {
+                        const job = input;
+                        out = bk.zlibPush(id, job.bytes, job.finish);
+                        // The codec holds what it has not read: once its output
+                        // is drained, the rest of this job is no input.
+                        if (bk.zlibMore(id)) job.bytes = EMPTY;
+                        else {
+                            input = null;
+                            job.done();
+                            if (job.finish) {
+                                if (out.length) c.enqueue(out);
+                                end();
+                                c.close();
+                                return;
+                            }
+                        }
+                    } else {
+                        await new Promise((r) => { wake = r; });
+                        continue;
+                    }
+                    if (out.length) { c.enqueue(out); return; }
+                }
+            } catch (e) {
+                end();
+                if (input) { input.fail(e); input = null; }
+                throw e;
+            }
+        },
+        cancel(reason) {
+            end();
+            if (input) { input.fail(reason); input = null; }
+        },
+    }, { highWaterMark: 0 });
+    const writable = new WritableStream({
+        write: (chunk) => offer(bk.asBytes(chunk), false),
+        close: () => offer(EMPTY, true),
+        abort(reason) {
+            end();
+            if (input) { input.fail(reason); input = null; }
+        },
+    });
+    return { readable, writable };
 }
 
 class CompressionStream {
@@ -328,14 +376,24 @@ class DecompressionStream {
 function decoded(source, format) {
     const id = codec(format, false);
     const reader = source.getReader();
+    let last = false;
     return new ReadableStream({
         async pull(c) {
             try {
                 for (;;) {
-                    const { done, value } = await reader.read();
-                    const out = bk.zlibPush(id, done ? new Uint8Array(0) : value, done);
+                    // Output still pending from the last chunk comes first.
+                    let out, finished = false;
+                    if (bk.zlibMore(id)) {
+                        out = bk.zlibPush(id, new Uint8Array(0), false);
+                        finished = last && !bk.zlibMore(id);
+                    } else {
+                        const { done, value } = await reader.read();
+                        last = done;
+                        out = bk.zlibPush(id, done ? new Uint8Array(0) : value, done);
+                        finished = done && !bk.zlibMore(id);
+                    }
                     if (out.length) c.enqueue(out);
-                    if (done) { bk.zlibEnd(id); c.close(); return; }
+                    if (finished) { bk.zlibEnd(id); c.close(); return; }
                     if (out.length) return;
                 }
             } catch (e) {
