@@ -96,6 +96,14 @@
       Linux enforces permissions in the runtime only and prints a startup warning unless <code>--no-sandbox</code> is passed.
     </p>
 
+    <h2>HTTP messages</h2>
+    <p>
+      Text from a request or a script cannot add a line to an HTTP message. <code>Headers</code> take only token names and refuse values holding NUL, CR or LF after trimming; a <code>statusText</code> with a control character is refused; the native writers drop any header line that still holds one. <code>URL</code> follows the WHATWG preprocessing: tabs and newlines are removed, and paths, queries, fragments and credentials are percent-encoded, so a request target never holds a space or control. <code>fetch</code> takes only a token method (and refuses <code>CONNECT</code>, <code>TRACE</code> and <code>TRACK</code>), sets <code>content-length</code> and <code>connection</code> itself, drops a caller's framing headers such as <code>transfer-encoding</code>, and on a redirect to another origin drops <code>authorization</code>, <code>proxy-authorization</code> and <code>cookie</code>. WebSocket subprotocols must be tokens.
+    </p>
+    <p>
+      A server builds <code>request.url</code> from the Host header and the routed path. A Host holding anything but authority characters (a slash, <code>?</code>, <code>#</code>) reads as <code>localhost</code>, so the URL's pathname is always the path that was routed; TLS servers use <code>https:</code>. Directory routes do not serve names starting with a dot, except under <code>.well-known/</code>.
+    </p>
+
     <h2>Related</h2>
     <ul>
       <li><a href="runtime.html">Runtime architecture</a></li>
