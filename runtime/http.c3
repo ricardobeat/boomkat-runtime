@@ -32,6 +32,7 @@ struct Server {
     String hostname;
     int requested_port;
     int port;
+    bool tls;
     uint pool_live;
     bool pool_started;
 }
@@ -195,8 +196,19 @@ fn bool has_body(UwsHeader[] hdrs) {
     return false;
 }
 
+// The Host header becomes the authority of request.url. A slash, "?", "#" or
+// "@" in it would move the path the server routed on out of the URL's
+// pathname, so anything but authority characters reads as "localhost".
 fn String host_of(UwsHeader[] hdrs) {
-    foreach (h : hdrs) if ((String)h.key[:h.key_len] == "host") return (String)h.val[:h.val_len];
+    foreach (h : hdrs) {
+        if ((String)h.key[:h.key_len] != "host") continue;
+        String host = (String)h.val[:h.val_len];
+        if (!host.len) break;
+        foreach (c : host) {
+            if (!c.is_alnum() && !@ok("-._~!$&'()*+,;=:[]%".index_of_char(c))) return "localhost";
+        }
+        return host;
+    }
     return "localhost";
 }
 
@@ -217,11 +229,11 @@ fn String headers_blob(UwsHeader[] hdrs) {
     return (String)out;
 }
 
-fn String join_url(String host, String path, String query) {
-    sz n       = 7 + host.len + path.len + (query.len ? query.len + 1 : 0);
+fn String join_url(String scheme, String host, String path, String query) {
+    sz n       = scheme.len + host.len + path.len + (query.len ? query.len + 1 : 0);
     char[] out = mem::temp_array(char, n);
-    out[:7] = "http://"[..];
-    sz at = 7;
+    out[:scheme.len] = scheme[..];
+    sz at = scheme.len;
     out[at:host.len] = host[..];
     at += host.len;
     out[at:path.len] = path[..];
@@ -235,7 +247,7 @@ fn String join_url(String host, String path, String query) {
 
 fn String Conn.url_now(&self) {
     if (self.url.len || !self.req) return self.url;
-    return join_url(host_of(self.hdrs), self.path, self.query);
+    return join_url(self.server.tls ? "https://" : "http://", host_of(self.hdrs), self.path, self.query);
 }
 
 fn String Conn.blob_now(&self) => self.req ? headers_blob(self.hdrs) : self.blob;
@@ -1244,6 +1256,7 @@ fn void js_serve(JsCtx ctx, void* udata) {
         if (s.app == null) return ctx.throw_error(TYPE, "could not load the TLS cert or key");
         s.hostname = host.copy(mem);
         s.requested_port = port;
+        s.tls = use_tls;
         CInt bound = parent ? parent.port : uws::app_listen(s.app, host.zstr_tcopy(), port);
         if (bound < 0) {
             ctx.throw_coded("EADDRINUSE", string::tformat("could not listen on %s", describe(host, port)));
