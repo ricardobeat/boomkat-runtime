@@ -719,6 +719,27 @@ struct NativeHeadersParse {
 
 fn bool web_header_ascii_space(char c) => c == ' ' || (c >= 9 && c <= 13);
 
+// An HTTP token: what a header name may be.
+fn bool web_header_token(char[] name) {
+    if (!name.len) return false;
+    foreach (c : name) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) continue;
+        switch (c) {
+            case '!': case '#': case '$': case '%': case '&': case '\'': case '*': case '+':
+            case '-': case '.': case '^': case '_': case '`': case '|': case '~': continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+// A value holding NUL, CR or LF anywhere goes to the JS path, which trims
+// and then throws if one is left.
+fn bool web_header_value_ok(char[] value) {
+    foreach (c : value) if (c == 0 || c == '\r' || c == '\n') return false;
+    return true;
+}
+
 fn void native_headers_from_blob(BuiltinContext* raw, void* user) {
     @pool() {
         JsCtx ctx                  = { .ctx = raw };
@@ -1014,6 +1035,8 @@ fn void native_headers_record(BuiltinContext* raw, void* user)
 			) || !value
 				.is_string() || ((HString*)value.get_heapptr())
 					.is_symbol() || !((HString*)value.get_heapptr()).is_ascii()) return;
+			if (!web_header_token(keys[i].ascii_bytes())
+				|| !web_header_value_ok(((HString*)value.get_heapptr()).ascii_bytes())) return;
 		}
 		for (uint i = 0; i < count; i++)
 		{
@@ -1138,11 +1161,8 @@ fn void native_record_blob(BuiltinContext* raw, void* user)
 			while (end > start && web_header_ascii_space(bytes[end - 1])) end--;
 			char[] trimmed = bytes[start:end - start];
 			char[] lowered = mem::temp_array(char, name.len);
-			foreach (n, c : name)
-			{
-				if (c < 0x20 || c == 0x7f || c == ':') return;
-				lowered[n] = c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
-			}
+			if (!web_header_token(name)) return;
+			foreach (n, c : name) lowered[n] = c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
 			foreach (c : trimmed) if (c < 0x20 || c == 0x7f) return;
 			if (lowered.len == 0) return;
 			if ((String)lowered == "set-cookie") return;

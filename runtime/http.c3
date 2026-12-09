@@ -575,9 +575,19 @@ struct Reply {
     bool end;
 }
 
+// Headers and the reason phrase are validated where JS sets them. These
+// catch what got past: a line break would start a header of its own.
+fn String reason_phrase(String text) => text.contains("\r") || text.contains("\n") ? "" : text;
+
+fn bool header_writable(String key, String val) {
+    // uWS frames the body itself.
+    if (key == "content-length" || key == "transfer-encoding") return false;
+    return key.len && !key.contains(":") && !key.contains("\r") && !val.contains("\r");
+}
+
 fn void write_head(UwsRes* res, int status, String status_text, String blob) {
     if (status != 200) {
-        String line = string::tformat("%d %s", status, status_text);
+        String line = string::tformat("%d %s", status, reason_phrase(status_text));
         uws::res_write_status(res, line.ptr, line.len);
     }
     String rest = blob;
@@ -588,8 +598,7 @@ fn void write_head(UwsRes* res, int status, String status_text, String blob) {
         sz nl2     = rest.index_of_char('\n') ?? rest.len;
         String val = rest[:nl2];
         rest = nl2 < rest.len ? rest[nl2 + 1..] : "";
-        // uWS frames the body itself.
-        if (key == "content-length" || key == "transfer-encoding") continue;
+        if (!header_writable(key, val)) continue;
         uws::res_write_header(res, key.ptr, key.len, val.ptr, val.len);
     }
 }
@@ -598,7 +607,7 @@ fn void write_head(UwsRes* res, int status, String status_text, String blob) {
 fn void prepare_static(Static* response) {
     @pool() {
         if (response.status != 200) {
-            response.status_line = string::tformat("%d %s", response.status, response.status_text).copy(mem);
+            response.status_line = string::tformat("%d %s", response.status, reason_phrase(response.status_text)).copy(mem);
         }
         DString headers = dstring::temp();
         String rest = response.blob;
@@ -609,7 +618,7 @@ fn void prepare_static(Static* response) {
             sz nl2 = rest.index_of_char('\n') ?? rest.len;
             String val = rest[:nl2];
             rest = nl2 < rest.len ? rest[nl2 + 1..] : "";
-            if (key == "content-length" || key == "transfer-encoding") continue;
+            if (!header_writable(key, val)) continue;
             headers.append(key);
             headers.append(": ");
             headers.append(val);

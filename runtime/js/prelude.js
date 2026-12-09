@@ -910,6 +910,20 @@ def("URLSearchParams", URLSearchParams);
 
 let initHeaderRecord;
 let recordBlob;
+// A name is an HTTP token and a value holds no NUL, CR or LF, so a header
+// built from untrusted input cannot end its line and start another.
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const HEADER_BAD_VALUE = /[\0\r\n]/;
+function headerName(k) {
+    k = String(k);
+    if (!HEADER_NAME.test(k)) throw new TypeError(`Invalid header name: ${JSON.stringify(k)}`);
+    return k.toLowerCase();
+}
+function headerValue(v) {
+    v = String(v).replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+    if (HEADER_BAD_VALUE.test(v)) throw new TypeError(`Invalid header value: ${JSON.stringify(v)}`);
+    return v;
+}
 class Headers {
     constructor(init) {
         this._map = new Map();
@@ -923,23 +937,23 @@ class Headers {
             for (const p of init) this.append(p[0], p[1]);
         } else {
             for (const k of Object.keys(init)) {
-                const name = k.toLowerCase();
+                const name = headerName(k);
                 if (name === "set-cookie") this.append(k, init[k]);
-                else this._map.set(name, String(init[k]).trim());
+                else this._map.set(name, headerValue(init[k]));
             }
         }
     }
     // Set-Cookie is the one header never joined with commas.
     append(k, v) {
-        k = String(k).toLowerCase();
-        v = String(v).trim();
+        k = headerName(k);
+        v = headerValue(v);
         if (k === "set-cookie") { (this._cookies || (this._cookies = [])).push(v); return; }
         const cur = this._map.get(k);
         this._map.set(k, cur === undefined ? v : cur + ", " + v);
     }
     set(k, v) {
-        k = String(k).toLowerCase();
-        v = String(v).trim();
+        k = headerName(k);
+        v = headerValue(v);
         if (k === "set-cookie") { this._cookies = [v]; return; }
         this._map.set(k, v);
     }
@@ -1165,7 +1179,12 @@ function initResponse(body, init) {
         const status = init.status === undefined ? 200 : init.status | 0;
         if (status < 200 || status > 599) throw new RangeError("Invalid status: " + init.status);
         this.status = status;
-        if (init.statusText !== undefined) this._statusText = String(init.statusText);
+        if (init.statusText !== undefined) {
+            const text = String(init.statusText);
+            // The reason phrase shares the status line: no CR, LF or other control.
+            if (/[\0-\x08\x0a-\x1f\x7f]|[^\0-\xff]/.test(text)) throw new TypeError(`Invalid statusText: ${JSON.stringify(text)}`);
+            this._statusText = text;
+        }
         const given = init.headers;
         if (given !== undefined) {
             // A string body with a plain header record is snapshotted to its wire
