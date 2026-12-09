@@ -105,7 +105,7 @@
           <tr id="perm-read"><td><code>read</code></td><td>File or directory path (canonicalized via <code>realpath</code>)</td><td><code>file</code> reads/stat/list, <code>sqlite</code> open, <code>http</code> TLS cert/key files, imports and <code>Worker</code> modules outside the entry script's directory</td></tr>
           <tr id="perm-write"><td><code>write</code></td><td>File or directory path (canonicalized via <code>realpath</code>)</td><td><code>file</code> writes/mkdir/remove/rename, writable <code>sqlite</code> databases</td></tr>
           <tr id="perm-env"><td><code>env</code></td><td>Variable name or prefix wildcard <code>PREFIX*</code></td><td><code>process.env.get</code>, <code>set</code>, <code>delete</code>, <code>toObject</code></td></tr>
-          <tr id="perm-run"><td><code>run</code></td><td>Executable basename (e.g. <code>git</code>) or path</td><td><code>process.spawn</code>, <code>process.run</code></td></tr>
+          <tr id="perm-run"><td><code>run</code></td><td>Executable basename (e.g. <code>git</code>) or path</td><td><code>process.spawn</code>, <code>process.run</code>. Passing or setting <code>LD_*</code> or <code>DYLD_*</code> variables needs <code>run</code> without a list.</td></tr>
           <tr id="perm-reserved"><td><code>ffi</code>, <code>sys</code>, <code>import</code></td><td>Exact name or prefix wildcard <code>PREFIX*</code></td><td>Reserved categories queryable through <code>permissions</code></td></tr>
         </tbody>
       </table>

@@ -1,10 +1,11 @@
 const bk = __bk;
 const enc = new TextEncoder();
 
-const lines = (s) => s.split("\n").filter(Boolean);
+// Each entry ends in a NUL, which no argument or variable can contain.
+const entries = (s) => s.split("\0").slice(0, -1);
 const rids = (text) => text.split(" ").map(Number);
 
-export const args = lines(bk.args());
+export const args = entries(bk.args());
 export const main = bk.mainPath();
 export const execPath = bk.execPath();
 export const pid = bk.pid();
@@ -14,7 +15,7 @@ export const env = {
     get: (name) => bk.envGet(name),
     set: (name, value) => bk.envSet(name, String(value)),
     delete: (name) => bk.envDelete(name),
-    toObject: () => Object.fromEntries(lines(bk.envAll()).map((l) => {
+    toObject: () => Object.fromEntries(entries(bk.envAll()).map((l) => {
         const i = l.indexOf("=");
         return [l.slice(0, i), l.slice(i + 1)];
     })),
@@ -38,8 +39,8 @@ class Child {
 
 export function spawn(command, { args = [], env, cwd = "", stdin = "inherit", stdout = "inherit", stderr = "inherit" } = {}) {
     const mode = (m) => ({ piped: "p", inherit: "i", null: "n" })[m];
-    const envText = env ? Object.entries(env).map(([k, v]) => `${k}=${v}`).join("\n") : "";
-    const text = bk.spawn(command, args.join("\n"), envText, cwd, mode(stdin) + mode(stdout) + mode(stderr));
+    const pairs = env ? Object.entries(env).flatMap(([k, v]) => [k, String(v)]) : undefined;
+    const text = bk.spawn(String(command), Array.from(args, String), pairs, String(cwd), mode(stdin) + mode(stdout) + mode(stderr));
     const [pid, ...handles] = rids(text);
     return new Child(pid, handles);
 }

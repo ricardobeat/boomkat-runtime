@@ -40,6 +40,11 @@ fn void js_env_set(JsCtx ctx, void* udata) {
             );
             return;
         }
+        // Children inherit this environment, loader variables included.
+        if (loader_var(name) && !grant(RUN).all) {
+            ctx.throw_coded("PERMISSION_DENIED", string::tformat("setting %s needs --allow-run without a list", name));
+            return;
+        }
         String value = ctx.arg(1).as_string() ?? "";
         libc::setenv(name.zstr_tcopy(), value.zstr_tcopy(), 1);
     };
@@ -67,7 +72,11 @@ fn void js_env_all(JsCtx ctx, void* udata) {
             return;
         }
         DString out = dstring::temp();
-        for (ZString* e = environment(); *e; e++) out.appendf("%s\n", *e);
+        // NUL-terminated: a C string cannot hold one, while a value may hold "\n".
+        for (ZString* e = environment(); *e; e++) {
+            out.append((*e).str_view());
+            out.append('\0');
+        }
         ctx.ret_string(out.str_view());
     };
 }
@@ -75,7 +84,10 @@ fn void js_env_all(JsCtx ctx, void* udata) {
 fn void js_args(JsCtx ctx, void* udata) {
     @pool() {
         DString out = dstring::temp();
-        foreach (a : g_runtime.args) out.appendf("%s\n", a);
+        foreach (a : g_runtime.args) {
+            out.append(a);
+            out.append('\0');
+        }
         ctx.ret_string(out.str_view());
     };
 }
@@ -166,7 +178,32 @@ fn void js_wait(JsCtx ctx, void* udata) {
 
 fn void js_kill(JsCtx ctx, void* udata) => (void)posix::kill(ctx.arg(0).as_int(0), ctx.arg(1).as_int(15));
 
-// spawn(command, "arg\narg", "K=V\nK=V" or "", cwd or "", "ppp") -> "pid in out err"
+// Variables that make the dynamic loader run code in the child: with one of
+// them, a grant for a single program would be a grant for any code at all.
+fn bool loader_var(String name) => name.starts_with("LD_") || name.starts_with("DYLD_");
+
+faultdef BAD_STRINGS;
+
+// A dense JS array of strings as C strings, in tmem. A string may not hold a
+// NUL, which the C side would read as its end.
+fn ZString[]? c_strings(JsArg arg) {
+    if (!arg.tv.is_object() || ((HObject*)arg.tv.get_heapptr()).get_class() != ARRAY) return BAD_STRINGS~;
+    HObject* list = arg.tv.get_heapptr();
+    uint n        = *list.array_len_ptr();
+    if (n > 65536) return BAD_STRINGS~;
+    ZString[] out = mem::temp_array(ZString, n);
+    for (uint i = 0; i < n; i++) {
+        JsArg item = { .tv = list.get_array_idx(i) ?? (TVal) { } };
+        if (!item.is_string()) return BAD_STRINGS~;
+        String s = item.as_string()!;
+        if (has_nul(s)) return BAD_STRINGS~;
+        out[i] = s.zstr_tcopy();
+    }
+    return out;
+}
+
+// spawn(command, [arg...], [key, value, ...] or undefined, cwd or "", "ppp")
+// -> "pid in out err". Without env the child inherits this environment.
 // stdio is one char per stream: p piped, i inherited, n null.
 fn void js_spawn(JsCtx ctx, void* udata) {
     @pool() {
@@ -178,19 +215,32 @@ fn void js_spawn(JsCtx ctx, void* udata) {
             );
             return;
         }
-        String args  = ctx.arg(1).as_string() ?? "";
-        String env   = ctx.arg(2).as_string() ?? "";
         String cwd   = ctx.arg(3).as_string() ?? "";
         String stdio = ctx.arg(4).as_string() ?? "iii";
+        if (has_nul(cmd) || has_nul(cwd)) return ctx.throw_error(TYPE, "command and cwd may not contain NUL");
+        ZString[]? args = c_strings(ctx.arg(1));
+        if (catch args) return ctx.throw_error(TYPE, "args must be strings without NUL");
         List{ZString} argv;
         argv.tinit();
         argv.push(cmd.zstr_tcopy());
-        if (args.len) foreach (a : args.tsplit("\n")) argv.push(a.zstr_tcopy());
+        foreach (a : args) argv.push(a);
         argv.push(null);
+        bool inherit_env = ctx.arg(2).is_undefined();
         List{ZString} envp;
         envp.tinit();
-        if (env.len) {
-            foreach (e : env.tsplit("\n")) envp.push(e.zstr_tcopy());
+        if (!inherit_env) {
+            ZString[]? listed = c_strings(ctx.arg(2));
+            if (catch listed) return ctx.throw_error(TYPE, "env must map names to strings without NUL");
+            ZString[] pairs = listed;
+            if (pairs.len % 2) return ctx.throw_error(TYPE, "env must map names to strings without NUL");
+            for (usz i = 0; i < pairs.len; i += 2) {
+                String key = pairs[i].str_view();
+                if (!key.len || @ok(key.index_of_char('='))) return ctx.throw_error(TYPE, string::tformat("invalid env name \"%s\"", key));
+                if (loader_var(key) && !grant(RUN).all) {
+                    return ctx.throw_coded("PERMISSION_DENIED", string::tformat("passing %s needs --allow-run without a list", key));
+                }
+                envp.push(string::tformat("%s=%s", key, pairs[i + 1]).zstr_tcopy());
+            }
             envp.push(null);
         }
         CInt[3] parent = { -1, -1, -1 };
@@ -226,7 +276,7 @@ fn void js_spawn(JsCtx ctx, void* udata) {
         CInt rc = bkr_spawn(
             &pid,
             argv.entries,
-            env.len ? envp.entries : environment(),
+            inherit_env ? environment() : envp.entries,
             cwd.len ? cwd.zstr_tcopy() : null,
             &child,
             null_mask
