@@ -190,9 +190,24 @@ fn void run_inherit(String[] argv) {
     };
 }
 
+fn bool is_child(CInt pid) {
+    foreach (c : g_runtime.children) if (c == pid) return true;
+    return false;
+}
+
+fn void forget_child(CInt pid) {
+    foreach (i, c : g_runtime.children) {
+        if (c != pid) continue;
+        g_runtime.children.remove_at(i);
+        return;
+    }
+}
+
 fn void wait_done(Task* t) {
     WaitTask* w = (WaitTask*)t;
     defer free(w);
+    // Reaped: the pid may now go to another process.
+    if (!w.err) forget_child(w.pid);
     if (w.err) {
         reject_errno(w.op, w.err, "wait");
         return;
@@ -201,14 +216,26 @@ fn void wait_done(Task* t) {
     resolve_number(w.op, code);
 }
 
-// wait(op, pid) -> exit code, or minus the signal that ended it
+// wait(op, pid) -> exit code, or minus the signal that ended it. Only for a
+// child this runtime spawned.
 fn void js_wait(JsCtx ctx, void* udata) {
+    uint op = ctx.arg(0).id();
+    CInt pid = ctx.arg(1).as_int(0);
+    if (!is_child(pid)) {
+        reject(op, "ECHILD", "not a child of this runtime");
+        return;
+    }
     WaitTask* w = mem::new(WaitTask);
-    *w = { .task = { .work = &wait_work, .done = &wait_done }, .op = ctx.arg(0).id(), .pid = ctx.arg(1).as_int(0) };
+    *w = { .task = { .work = &wait_work, .done = &wait_done }, .op = op, .pid = pid };
     submit(w);
 }
 
-fn void js_kill(JsCtx ctx, void* udata) => (void)posix::kill(ctx.arg(0).as_int(0), ctx.arg(1).as_int(15));
+// kill(pid, signal) -> whether it was sent. Only a child this runtime spawned
+// and has not reaped: any other pid could belong to anything.
+fn void js_kill(JsCtx ctx, void* udata) {
+    CInt pid = ctx.arg(0).as_int(0);
+    ctx.ret_bool(is_child(pid) && posix::kill(pid, ctx.arg(1).as_int(15)) == 0);
+}
 
 // Variables that make the dynamic loader run code in the child: with one of
 // them, a grant for a single program would be a grant for any code at all.
@@ -329,6 +356,7 @@ fn void js_spawn(JsCtx ctx, void* udata) {
             ctx.throw_coded(errno_code(rc), string::tformat("%s: %s", cmd, errno_text(rc)));
             return;
         }
+        g_runtime.children.push(pid);
         DString out = dstring::temp();
         out.appendf("%d", pid);
         for (int i = 0; i < 3; i++) {

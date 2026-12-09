@@ -97,6 +97,7 @@ struct RuntimeState {
     bool closing;
     HashMap{ulong, WorkerThread*} workers;
     ulong next_worker;
+    List{CInt} children; // spawned and not yet reaped: what kill and wait may touch
     JsValue worker_event;
     WatchdogState* watchdog_state;
     uint http_workers;

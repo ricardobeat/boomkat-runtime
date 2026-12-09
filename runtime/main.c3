@@ -419,6 +419,7 @@ fn void? boot() {
     init_http()!;
     init_ws()!;
     g_runtime.workers.init(mem);
+    g_runtime.children.init(mem);
     g_runtime.worker_event = bk_get("workerEvent")!;
     // The boot scripts have taken the table; scripts must not reach it.
     if (!g_expose_internals) g_runtime.rt.exec("delete globalThis.__bk;", "<boot>")!;

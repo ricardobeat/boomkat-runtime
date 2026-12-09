@@ -99,6 +99,18 @@ out.push(await t(() => run("echo", { args: ["real"] })), await t(() => run("no-s
 console.log(out.join(" "));`;
         assertEquals(await bkr(["--allow-run=echo", "--allow-env=PATH"], programs), "PERMISSION_DENIED real PERMISSION_DENIED");
 
+        // Options come from own properties, and kill reaches only live children.
+        const children = `
+import { run, spawn } from "process";
+Object.prototype.args = ["polluted"];
+const echoed = new TextDecoder().decode((await run("/bin/echo", {})).stdout).trim();
+delete Object.prototype.args;
+const child = spawn("/bin/echo", { stdout: "null" });
+child.pid = process.pid;
+const exited = await child.status;
+console.log(JSON.stringify([echoed, exited, child.kill(9)]));`;
+        assertEquals(await bkr(["--allow-run=/bin/echo"], children.replace("process.pid", "1")), JSON.stringify(["", 0, false]));
+
         // Every name of a denied address is denied. Nothing listens on port 9,
         // so an allowed attempt fails with a connection error instead.
         const hosts = ["127.0.0.1", "localhost", "LOCALHOST", "localhost.", "::ffff:127.0.0.1", "0.0.0.0", "0", "::", "2130706433", "::1"];

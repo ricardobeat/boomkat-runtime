@@ -26,19 +26,36 @@ export const stdout = new bk.Handle(1);
 export const stderr = new bk.Handle(2);
 
 class Child {
-    #done;
+    #pid;
     constructor(pid, [stdin, stdout, stderr]) {
+        this.#pid = pid;
         this.pid = pid;
         this.stdin = stdin < 0 ? null : new bk.Handle(stdin);
         this.stdout = stdout < 0 ? null : new bk.Handle(stdout);
         this.stderr = stderr < 0 ? null : new bk.Handle(stderr);
         this.status = bk.op(bk.wait, pid);
     }
-    kill(signal = 15) { bk.kill(this.pid, signal); }
+    kill(signal = 15) { return bk.kill(this.#pid, signal); }
 }
 
-export function spawn(command, { args = [], env, cwd = "", stdin = "inherit", stdout = "inherit", stderr = "inherit" } = {}) {
-    const mode = (m) => ({ piped: "p", inherit: "i", null: "n" })[m];
+// Options are read as own properties, so a property added to
+// Object.prototype cannot become a child's arguments or directory.
+const hasOwn = Object.hasOwn;
+const option = (options, name, fallback) =>
+    options != null && hasOwn(options, name) && options[name] !== undefined ? options[name] : fallback;
+
+function mode(m) {
+    switch (m) {
+        case "piped": return "p";
+        case "inherit": return "i";
+        case "null": return "n";
+    }
+    throw new TypeError(`invalid stdio mode: ${m}`);
+}
+
+export function spawn(command, options = {}) {
+    const args = option(options, "args", []), env = option(options, "env", undefined), cwd = option(options, "cwd", "");
+    const stdin = option(options, "stdin", "inherit"), stdout = option(options, "stdout", "inherit"), stderr = option(options, "stderr", "inherit");
     const pairs = env ? Object.entries(env).flatMap(([k, v]) => [k, String(v)]) : undefined;
     const text = bk.spawn(String(command), Array.from(args, String), pairs, String(cwd), mode(stdin) + mode(stdout) + mode(stderr));
     const [pid, ...handles] = rids(text);
