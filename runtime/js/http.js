@@ -365,20 +365,22 @@ const SAME_SITE = { strict: "Strict", lax: "Lax", none: "None" };
 // value or undefined. Values are percent-decoded when they decode cleanly.
 export function getCookie(req, name) {
     const header = req.headers.get("cookie");
+    // Own properties only: a cookie named __proto__ is kept as one, and asking
+    // for one named constructor or toString that was not sent gives undefined.
     const all = {};
     if (header) {
         for (const part of header.split(";")) {
             const eq = part.indexOf("=");
             if (eq < 0) continue;
             const key = part.slice(0, eq).trim();
-            if (!key || Object.prototype.hasOwnProperty.call(all, key)) continue; // first one wins, like browsers send most specific first
+            if (!key || Object.hasOwn(all, key)) continue; // first one wins, like browsers send most specific first
             let value = part.slice(eq + 1).trim();
             if (value.length > 1 && value[0] === '"' && value.at(-1) === '"') value = value.slice(1, -1);
             try { value = decodeURIComponent(value); } catch {}
-            all[key] = value;
+            Object.defineProperty(all, key, { value, enumerable: true, writable: true, configurable: true });
         }
     }
-    return name === undefined ? all : all[name];
+    return name === undefined ? all : Object.hasOwn(all, name) ? all[name] : undefined;
 }
 
 // The Set-Cookie value for name=value. Options: path (default "/"), domain,
