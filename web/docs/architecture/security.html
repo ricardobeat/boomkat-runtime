@@ -66,7 +66,13 @@
 
     <h2>Path canonicalization and symlink refusal</h2>
     <p>
-      Filesystem grants and target paths are canonicalized with <code>realpath</code> before prefix matching, with a 1-second directory cache for non-symlink leaves. To block TOCTOU symlink swaps after the check, native file opens pass <code>O_NOFOLLOW_ANY</code> on macOS (refusing symlinks anywhere in the path) and <code>O_NOFOLLOW</code> on Linux (refusing a symlink at the final path component).
+      Filesystem grants and target paths are canonicalized with <code>realpath</code> before prefix matching, with a 1-second directory cache for non-symlink leaves. To block TOCTOU symlink swaps after the check, native file opens pass <code>O_NOFOLLOW_ANY</code> on macOS (refusing symlinks anywhere in the path) and <code>O_NOFOLLOW</code> on Linux (refusing a symlink at the final path component). Stat, list, remove and rename refuse a swapped-in link the same way on macOS.
+    </p>
+    <p>
+      <code>remove</code> and <code>rename</code> act on a link itself, as <code>rm</code> and <code>mv</code> do: the directory holding it is resolved, the link is not. <code>rename</code> needs read as well as write access to its source, since the destination may be readable where the source was not.
+    </p>
+    <p>
+      The directory cache keeps a file name as it was typed, and macOS volumes ignore case, so on macOS a path deny matches whatever the ASCII letter case (on a case-sensitive volume it denies a little more than written). Names with bytes outside ASCII skip the cache and take the name stored on disk from <code>realpath</code>. TLS certificate and key paths are checked and loaded by their real paths.
     </p>
 
     <h2>SQLite confinement</h2>

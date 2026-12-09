@@ -72,6 +72,21 @@ fn bool path_match(String entry, String path) {
     return path.len == entry.len || entry.ends_with("/") || path[entry.len] == '/';
 }
 
+// macOS volumes ignore case by default, and a path can reach the check in
+// the case it was typed: there a path deny matches whatever the ASCII case.
+// On a case-sensitive volume that denies a little more than was written.
+fn bool path_deny_match(String entry, String path) {
+    $if env::DARWIN:
+        if (path.len < entry.len) return false;
+        foreach (i, c : entry) if (ascii_lower(c) != ascii_lower(path[i])) return false;
+        return path.len == entry.len || entry.ends_with("/") || path[entry.len] == '/';
+    $else
+        return path_match(entry, path);
+    $endif
+}
+
+fn char ascii_lower(char c) => c >= 'A' && c <= 'Z' ? c + 32 : c;
+
 fn bool name_match(String entry, String name) {
     if (entry.ends_with("*")) return name.starts_with(entry[:entry.len - 1]);
     return entry == name;
@@ -88,7 +103,9 @@ fn bool Perm.matches(self, String entry, String item, int port) {
 }
 
 fn bool Grant.denies(&self, Perm p, String item, int port) {
-    foreach (e : self.deny) if (p.matches(e, item, port)) return true;
+    foreach (e : self.deny) {
+        if (p == READ || p == WRITE ? path_deny_match(e, item) : p.matches(e, item, port)) return true;
+    }
     return false;
 }
 
@@ -288,7 +305,7 @@ fn bool check_env(String name) => check(ENV, name);
 fn bool check_path_location(Perm p, String path) {
     if (has_nul(path)) return false;
     Grant* g = grant(p);
-    foreach (entry : g.location_deny) if (path_match(entry, path)) return false;
+    foreach (entry : g.location_deny) if (path_deny_match(entry, path)) return false;
     if (g.all) return true;
     foreach (entry : g.location_allow) if (path_match(entry, path)) return true;
     return g_runtime.perms.prompt && !g_runtime.perms.locked && ask(p, path, -1);
@@ -376,6 +393,9 @@ fn String canonical_cached(String abs) {
     if (slash <= 0) return "";
     String dir  = abs[:slash];
     String leaf = abs[slash + 1..];
+    // The cache keeps the leaf as typed. A name outside ASCII may be stored
+    // in another Unicode form; let realpath find the one on disk.
+    foreach (c : leaf) if (c >= 0x80) return "";
     ulong now   = monotonic_ns();
     foreach (&e : g_runtime.dirs) {
         if (!e.dir.len || e.dir != dir || now - e.stamp > DIR_TTL_NS) continue;

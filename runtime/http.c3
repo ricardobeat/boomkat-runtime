@@ -1213,9 +1213,15 @@ fn void js_serve(JsCtx ctx, void* udata) {
             );
             return;
         }
-        if (use_tls && (!check_path(READ, cert) || !check_path(READ, key))) {
-            ctx.throw_coded("PERMISSION_DENIED", "read access to the TLS cert or key denied");
-            return;
+        // Checked and loaded by their real paths: the check matches a grant
+        // by prefix, which "granted/../elsewhere/key.pem" would pass as typed.
+        if (use_tls) {
+            cert = canonical(cert);
+            key  = canonical(key);
+            if (!check_path(READ, cert) || !check_path(READ, key)) {
+                ctx.throw_coded("PERMISSION_DENIED", "read access to the TLS cert or key denied");
+                return;
+            }
         }
         Server* s = mem::new(Server);
         s.index = index;

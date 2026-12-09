@@ -23,9 +23,12 @@ fn String dirent_name(Dirent* e) => ((ZString)&e.tail[env::DARWIN ? 3 : 1]).str_
 extern fn CInt fstat(CInt fd, Stat* st) @cname("fstat64");
 extern fn CInt open(ZString path, CInt flags, ...);
 extern fn CInt mkdir(ZString path, ushort mode);
-extern fn CInt rmdir(ZString path);
 extern fn CInt unlink(ZString path);
 extern fn void* opendir(ZString path);
+extern fn void* fdopendir(CInt fd);
+extern fn CInt unlinkat(CInt dirfd, ZString path, CInt flags);
+extern fn CInt fstatat(CInt dirfd, ZString path, Stat* st, CInt flags) @cname("fstatat64") @feat(DARWIN);
+extern fn CInt renamex_np(ZString from, ZString to, CUInt flags) @feat(DARWIN);
 extern fn Dirent* readdir(void* dir);
 extern fn CInt closedir(void* dir);
 
@@ -34,6 +37,44 @@ const CInt O_WRONLY       = 1;
 const CInt O_RDWR         = 2;
 const char DT_DIR         = 4;
 const char DT_LNK         = 10;
+
+// Paths reach the pool already resolved, so a link in one now means it was
+// swapped in after the check. Darwin can refuse a link anywhere in the path;
+// Linux only in the last component, where it can at all.
+const CInt AT_FDCWD           = env::DARWIN ? -2 : -100;
+const CInt AT_REMOVEDIR       = env::DARWIN ? 0x80 : 0x200;
+const CInt AT_NOFOLLOW_ANY    = env::DARWIN ? 0x0800 : 0;
+const CUInt RENAME_NOFOLLOW_ANY = 0x10;
+const CInt O_DIRECTORY        = env::DARWIN ? 0x100000 : (env::ARCH_TYPE == ArchType.X86_64 || env::ARCH_TYPE == ArchType.X86 ? 0x10000 : 0x4000);
+
+fn CInt lstat_nofollow(String path, Stat* st) {
+    $if env::DARWIN:
+        return fstatat(AT_FDCWD, path.zstr_tcopy(), st, AT_NOFOLLOW_ANY);
+    $else
+        return libc::lstat(path.zstr_tcopy(), st);
+    $endif
+}
+
+// A directory opened without following a link to it, or anywhere above it on Darwin.
+fn void* opendir_nofollow(String path) {
+    CInt fd = open(path.zstr_tcopy(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (fd < 0) return null;
+    void* dir = fdopendir(fd);
+    if (!dir) {
+        Errno err = libc::errno();
+        libc::close(fd);
+        libc::errno_set(err);
+    }
+    return dir;
+}
+
+fn CInt rename_nofollow(String from, String to) {
+    $if env::DARWIN:
+        return renamex_np(from.zstr_tcopy(), to.zstr_tcopy(), RENAME_NOFOLLOW_ANY);
+    $else
+        return libc::rename(from.zstr_tcopy(), to.zstr_tcopy());
+    $endif
+}
 
 enum FsOp {
     READ_FILE,
@@ -140,7 +181,7 @@ fn void write_all(FsTask* f) {
 
 fn void stat_path(FsTask* f) {
     Stat st;
-    if (libc::lstat(f.path.zstr_tcopy(), &st) != 0) {
+    if (lstat_nofollow(f.path, &st) != 0) {
         f.err = libc::errno();
         return;
     }
@@ -155,7 +196,7 @@ fn void stat_path(FsTask* f) {
 }
 
 fn void list_dir(FsTask* f) {
-    void* dir = opendir(f.path.zstr_tcopy());
+    void* dir = opendir_nofollow(f.path);
     if (!dir) {
         f.err = libc::errno();
         return;
@@ -189,10 +230,12 @@ fn CInt mkdir_all(String path) {
 
 fn CInt remove_all(String path, bool recursive) {
     Stat st;
-    if (libc::lstat(path.zstr_tcopy(), &st) != 0) return libc::errno();
-    if ((st.st_mode & libc::S_IFMT) != libc::S_IFDIR) return unlink(path.zstr_tcopy()) == 0 ? 0 : libc::errno();
+    if (lstat_nofollow(path, &st) != 0) return libc::errno();
+    if ((st.st_mode & libc::S_IFMT) != libc::S_IFDIR) {
+        return unlinkat(AT_FDCWD, path.zstr_tcopy(), AT_NOFOLLOW_ANY) == 0 ? 0 : libc::errno();
+    }
     if (recursive) {
-        void* dir = opendir(path.zstr_tcopy());
+        void* dir = opendir_nofollow(path);
         if (!dir) return libc::errno();
         List{String} names;
         names.init(mem);
@@ -209,7 +252,7 @@ fn CInt remove_all(String path, bool recursive) {
         names.free();
         if (err) return err;
     }
-    return rmdir(path.zstr_tcopy()) == 0 ? 0 : libc::errno();
+    return unlinkat(AT_FDCWD, path.zstr_tcopy(), AT_REMOVEDIR | AT_NOFOLLOW_ANY) == 0 ? 0 : libc::errno();
 }
 
 fn void fs_work(Task* t) {
@@ -225,7 +268,7 @@ fn void fs_work(Task* t) {
         case LIST: list_dir(f);
         case MKDIR: f.err = f.flag ? mkdir_all(f.path) : (mkdir(f.path.zstr_tcopy(), 0o777) == 0 ? 0 : libc::errno());
         case REMOVE: f.err = remove_all(f.path, f.flag);
-        case RENAME: f.err = libc::rename(f.path.zstr_tcopy(), f.path2.zstr_tcopy()) == 0 ? 0 : libc::errno();
+        case RENAME: f.err = rename_nofollow(f.path, f.path2) == 0 ? 0 : libc::errno();
     }
 }
 
@@ -298,6 +341,24 @@ fn String denied_path(
 // Resolves arg i to its canonical path after the permission check; settles the op with an error otherwise.
 fn bool guarded(uint op, Perm p, String raw, String* out) {
     String path = canonical(raw, (String)(path::tcwd() ?? (Path)"/"));
+    if (!check_path(p, path)) {
+        reject(op, "PERMISSION_DENIED", denied_path(p, raw));
+        return false;
+    }
+    *out = path;
+    return true;
+}
+
+// remove and rename act on the entry itself, as rm and mv do: a link goes or
+// moves, not what it points at. Its directory is resolved, the leaf is not.
+fn bool guarded_entry(uint op, Perm p, String raw, String* out) {
+    String abs = absolute(raw, (String)(path::tcwd() ?? (Path)"/"));
+    String path = canonical_absolute(abs);
+    sz slash = abs.rindex_of_char('/') ?? 0;
+    Stat st;
+    if (slash > 0 && libc::lstat(abs.zstr_tcopy(), &st) == 0 && (st.st_mode & libc::S_IFMT) == 0o120000) {
+        path = string::tformat("%s/%s", canonical_absolute(abs[:slash]), abs[slash + 1..]);
+    }
     if (!check_path(p, path)) {
         reject(op, "PERMISSION_DENIED", denied_path(p, raw));
         return false;
@@ -400,7 +461,7 @@ fn void js_remove(JsCtx ctx, void* udata) {
     uint op = ctx.arg(0).id();
     @pool() {
         String path;
-        if (!guarded(op, WRITE, ctx.arg(1).as_string() ?? "", &path)) return;
+        if (!guarded_entry(op, WRITE, ctx.arg(1).as_string() ?? "", &path)) return;
         if (path == "/") {
             reject(op, "EINVAL", "refusing to remove the root");
             return;
@@ -413,11 +474,13 @@ fn void js_remove(JsCtx ctx, void* udata) {
 fn void js_rename(JsCtx ctx, void* udata) {
     uint op = ctx.arg(0).id();
     @pool() {
+        // Moving a file is reading it: the destination may be readable
+        // where the source was not.
         String from;
         String to;
-        if (guarded(op, WRITE, ctx.arg(1)
-            .as_string() ?? "", &from) && guarded(op, WRITE, ctx.arg(2)
-                .as_string() ?? "", &to)) fs_submit(RENAME, op, from, to);
+        String raw_from = ctx.arg(1).as_string() ?? "";
+        if (!guarded_entry(op, WRITE, raw_from, &from) || !guarded_entry(op, READ, raw_from, &from)) return;
+        if (guarded_entry(op, WRITE, ctx.arg(2).as_string() ?? "", &to)) fs_submit(RENAME, op, from, to);
     };
 }
 

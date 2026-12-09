@@ -2,7 +2,7 @@
 // empty working directory, since the working directory is granted by default.
 import { test, assertEquals } from "test";
 import { execPath, run } from "process";
-import { mkdir, remove, writeText } from "file";
+import { mkdir, remove, stat, writeText } from "file";
 import { dirname } from "path";
 
 const here = dirname(import.meta.url);
@@ -110,6 +110,27 @@ child.pid = process.pid;
 const exited = await child.status;
 console.log(JSON.stringify([echoed, exited, child.kill(9)]));`;
         assertEquals(await bkr(["--allow-run=/bin/echo"], children.replace("process.pid", "1")), JSON.stringify(["", 0, false]));
+
+        // A file deny holds in any case on a volume that ignores case, also
+        // once its directory is cached.
+        if (await stat(`${secret}/FILE.TXT`).then(() => true, () => false)) {
+            const cased = attempts([
+                `(await import("file")).readText(${JSON.stringify(`${secret}/data.json`)})`,
+                `(await import("file")).readText(${JSON.stringify(`${secret}/FILE.TXT`)})`,
+                `(await import("file")).readText(${JSON.stringify(`${secret}/file.TXT`)})`,
+            ]);
+            assertEquals(await bkr([`--allow-read=${secret}`, `--deny-read=${secret}/file.txt`], cased), "ok PERMISSION_DENIED PERMISSION_DENIED");
+        }
+
+        // Moving a file out needs read access to it, and SQLite is checked
+        // where a link really leads.
+        await run("/bin/ln", { args: ["-s", secret, `${empty}/link`] });
+        const moves = attempts([
+            `(await import("file")).rename(${JSON.stringify(`${secret}/file.txt`)}, "moved.txt")`,
+            `new (await import("sqlite")).Database("link/x.db")`,
+        ]);
+        assertEquals(await bkr([`--allow-write=${secret}`], moves), "PERMISSION_DENIED PERMISSION_DENIED");
+        await remove(`${empty}/link`);
 
         // Every name of a denied address is denied. Nothing listens on port 9,
         // so an allowed attempt fails with a connection error instead.

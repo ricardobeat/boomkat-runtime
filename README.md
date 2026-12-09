@@ -550,7 +550,9 @@ freely, anything else needs a read grant.
 A grant by name covers the public addresses it resolves to; reaching a
 loopback or private address needs that address granted, so a hostile DNS answer
 cannot turn `example.com` into the local network. Paths are canonicalized
-before matching, so symlinks do not escape a grant.
+before matching, so symlinks do not escape a grant; `remove` and `rename` act
+on a link itself, as `rm` and `mv` do. On macOS a path deny matches in any
+letter case, since the volume ignores it.
 
 bkr does not prompt unless `--prompt` (or `prompt = true` in the config) turns
 `[y/n/all]` prompts on. When prompting is off, as it is by default, the grants
