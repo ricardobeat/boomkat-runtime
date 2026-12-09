@@ -85,6 +85,20 @@ console.log(JSON.stringify([
         assertEquals(await bkr(["--allow-run=/usr/bin/printf,/usr/bin/env"], spawn),
             JSON.stringify(["[a\n--b]", ["A=1\nB=2"], "TypeError", "PERMISSION_DENIED", "PERMISSION_DENIED"]));
 
+        // A grant by name runs that name from the PATH bkr started with, not a
+        // program of the same name elsewhere or on a PATH the script set.
+        await mkdir(`${root}/bin`);
+        await writeText(`${root}/bin/echo`, "#!/bin/sh\necho planted\n");
+        await run("/bin/chmod", { args: ["+x", `${root}/bin/echo`] });
+        const programs = `
+import { run, env } from "process";
+const t = async (f) => { try { return new TextDecoder().decode((await f()).stdout).trim(); } catch (e) { return e.code; } };
+const out = [await t(() => run(${JSON.stringify(`${root}/bin/echo`)}))];
+env.set("PATH", ${JSON.stringify(`${root}/bin`)});
+out.push(await t(() => run("echo", { args: ["real"] })), await t(() => run("no-such-program")));
+console.log(out.join(" "));`;
+        assertEquals(await bkr(["--allow-run=echo", "--allow-env=PATH"], programs), "PERMISSION_DENIED real PERMISSION_DENIED");
+
         // Every name of a denied address is denied. Nothing listens on port 9,
         // so an allowed attempt fails with a connection error instead.
         const hosts = ["127.0.0.1", "localhost", "LOCALHOST", "localhost.", "::ffff:127.0.0.1", "0.0.0.0", "0", "::", "2130706433", "::1"];

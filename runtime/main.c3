@@ -574,6 +574,7 @@ fn int main(String[] argv) {
         if (status >= 0) return status;
     };
     init_internal_name();
+    g_startup_path = ((ZString)libc::getenv("PATH") ?: (ZString)"/usr/bin:/bin").str_view().copy(mem);
     if (catch err = boot()) {
         io::eprintfn("error: bootstrap failed: %s: %s", err, g_runtime.rt.last_error());
         return 1;

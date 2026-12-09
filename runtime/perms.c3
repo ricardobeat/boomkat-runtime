@@ -94,7 +94,9 @@ fn bool Grant.denies(&self, Perm p, String item, int port) {
 
 fn bool Grant.allows(&self, Perm p, String item, int port) {
     if (self.all) return true;
-    foreach (e : self.allow) if (p.matches(e, item, port)) return true;
+    // A run grant names one program, as a bare name or an absolute path;
+    // deny rules keep matching any path by its basename.
+    foreach (e : self.allow) if (p == RUN ? e == item : p.matches(e, item, port)) return true;
     return false;
 }
 
@@ -448,6 +450,7 @@ fn Perm? perm_named(String name) {
 
 fn void add_entry(Perm p, List{String}* list, String item, String base) {
     String e = p == NET ? item.to_lower_tcopy() : item;
+    if (p == RUN && item.contains("/")) e = absolute(item, base);
     if (p == READ || p == WRITE) {
         Grant* g                = grant(p);
         List{String}* locations = list == &g.deny ? &g.location_deny : &g.location_allow;

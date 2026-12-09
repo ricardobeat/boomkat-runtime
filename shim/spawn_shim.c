@@ -8,7 +8,8 @@
 #include <stddef.h>
 
 // Let libc's headers supply the layout of posix_spawn_file_actions_t.
-int bkr_spawn(pid_t *pid, char *const argv[], char *const envp[],
+// `path` is the resolved program; argv[0] stays the name it was asked for.
+int bkr_spawn(pid_t *pid, const char *path, char *const argv[], char *const envp[],
               const char *cwd, const int *child, unsigned int null_mask) {
     posix_spawn_file_actions_t actions;
     int rc = posix_spawn_file_actions_init(&actions);
@@ -28,7 +29,7 @@ int bkr_spawn(pid_t *pid, char *const argv[], char *const envp[],
         else if (child[i] >= 0)
             rc = posix_spawn_file_actions_adddup2(&actions, child[i], i);
     }
-    if (!rc) rc = posix_spawnp(pid, argv[0], &actions, NULL, argv, envp);
+    if (!rc) rc = posix_spawn(pid, path, &actions, NULL, argv, envp);
     posix_spawn_file_actions_destroy(&actions);
     return rc;
 }

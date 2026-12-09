@@ -8,7 +8,39 @@ import std::os::posix;
 import std::os::darwin;
 import libc;
 
-extern fn CInt bkr_spawn(CInt* pid, ZString* argv, ZString* envp, ZString cwd, CInt* child, CUInt null_mask);
+extern fn CInt bkr_spawn(CInt* pid, ZString path, ZString* argv, ZString* envp, ZString cwd, CInt* child, CUInt null_mask);
+extern fn CInt access(ZString path, CInt mode);
+const CInt X_OK = 1;
+
+// The PATH bkr started with. Programs are found on it rather than on the
+// current one: a script allowed to set PATH must not choose the program a
+// grant by name runs. Set in main() before any thread starts.
+String g_startup_path;
+
+faultdef NO_PROGRAM;
+
+// The absolute path of the program `cmd` names: a path against the child's
+// working directory, a bare name on the startup PATH.
+fn String? resolve_program(String cmd, String cwd) {
+    if (cmd.contains("/")) return absolute(cmd, cwd.len ? absolute(cwd) : "");
+    foreach (dir : g_startup_path.tsplit(":")) {
+        if (!dir.len) continue;
+        String full = absolute(cmd, absolute(dir));
+        libc::Stat st;
+        if (libc::stat(full.zstr_tcopy(), &st) != 0 || (st.st_mode & libc::S_IFMT) != libc::S_IFREG) continue;
+        if (access(full.zstr_tcopy(), X_OK) == 0) return full;
+    }
+    return NO_PROGRAM~;
+}
+
+// A bare name runs under a grant for that name or for the path it resolves
+// to; a path only under a grant for the path. Deny rules see both.
+fn bool check_run(String cmd, String program) {
+    Grant* g = grant(RUN);
+    if (has_nul(cmd) || g.denies(RUN, cmd, -1) || g.denies(RUN, program, -1)) return false;
+    if (!cmd.contains("/") && g.allows(RUN, cmd, -1)) return true;
+    return check(RUN, program);
+}
 
 const CInt F_SETFD    = 2;
 const CInt FD_CLOEXEC = 1;
@@ -207,17 +239,28 @@ fn ZString[]? c_strings(JsArg arg) {
 // stdio is one char per stream: p piped, i inherited, n null.
 fn void js_spawn(JsCtx ctx, void* udata) {
     @pool() {
-        String cmd = ctx.arg(0).as_string() ?? "";
-        if (!check(RUN, cmd)) {
-            ctx.throw_coded(
-                "PERMISSION_DENIED",
-                string::tformat("run access to \"%s\" denied; run with --allow-run", cmd)
-            );
-            return;
-        }
+        String cmd   = ctx.arg(0).as_string() ?? "";
         String cwd   = ctx.arg(3).as_string() ?? "";
         String stdio = ctx.arg(4).as_string() ?? "iii";
         if (has_nul(cmd) || has_nul(cwd)) return ctx.throw_error(TYPE, "command and cwd may not contain NUL");
+        String? found = resolve_program(cmd, cwd);
+        if (catch found) {
+            // Only a granted name learns whether the program exists.
+            if (query(RUN, cmd) != GRANTED) {
+                return ctx.throw_coded("PERMISSION_DENIED", string::tformat("run access to \"%s\" denied; run with --allow-run", cmd));
+            }
+            return ctx.throw_coded("ENOENT", string::tformat("%s: command not found", cmd));
+        }
+        String program = found;
+        if (!check_run(cmd, program)) {
+            ctx.throw_coded(
+                "PERMISSION_DENIED",
+                cmd == program
+                    ? string::tformat("run access to \"%s\" denied; run with --allow-run", cmd)
+                    : string::tformat("run access to \"%s\" (%s) denied; run with --allow-run", cmd, program)
+            );
+            return;
+        }
         ZString[]? args = c_strings(ctx.arg(1));
         if (catch args) return ctx.throw_error(TYPE, "args must be strings without NUL");
         List{ZString} argv;
@@ -275,6 +318,7 @@ fn void js_spawn(JsCtx ctx, void* udata) {
         CInt pid;
         CInt rc = bkr_spawn(
             &pid,
+            program.zstr_tcopy(),
             argv.entries,
             inherit_env ? environment() : envp.entries,
             cwd.len ? cwd.zstr_tcopy() : null,
