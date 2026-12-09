@@ -441,7 +441,8 @@ SQL/path strings reject embedded NUL bytes; bound text preserves them.
 
 SQL `ATTACH`, `VACUUM INTO`, extension loading and temporary-storage directory changes
 are blocked to preserve file permission boundaries. Temporary query storage stays in
-memory. The implementation uses SQLite's [authorizer](https://sqlite.org/c3ref/set_authorizer.html)
+memory. `PRAGMA writable_schema` and `fts3_tokenizer()` are refused, and
+`trusted_schema` is off, so SQL cannot corrupt the schema or reach native memory. The implementation uses SQLite's [authorizer](https://sqlite.org/c3ref/set_authorizer.html)
 and [transient bindings](https://sqlite.org/c3ref/bind_blob.html) to copy parameter buffers.
 
 Validation: `python3 tests/run_sqlite.py` (set `BKR_BIN` for an ASAN build). On macOS it

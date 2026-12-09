@@ -394,16 +394,21 @@ fn bool sql_attach_allowed(ZString name) {
 }
 
 // File access is limited to permitted paths; SQL must not change temporary
-// storage paths or load extensions.
+// storage paths, load extensions, or reach native memory: fts3_tokenizer
+// takes a pointer, and a writable schema can describe a corrupt database
+// that SQLite then reads past.
 fn CInt sql_authorize(void* user, CInt action, ZString first, ZString second, ZString db, ZString trigger) {
     if (action == 24) return sql_attach_allowed(first) ? 0 : 1;
-    if (action == 31 && second && second.str_view().compare_to_ignore_case("load_extension") == 0) return 1;
+    if (action == 31 && second) {
+        String name = second.str_view();
+        if (name.compare_to_ignore_case("load_extension") == 0 || name.compare_to_ignore_case("fts3_tokenizer") == 0) return 1;
+    }
     if (action == 19 && first) {
         String name = first.str_view();
         if (name.compare_to_ignore_case(
             "temp_store_directory"
         ) == 0 || name.compare_to_ignore_case("data_store_directory") == 0) return 1;
-        if (name.compare_to_ignore_case("temp_store") == 0 && second) return 1;
+        if ((name.compare_to_ignore_case("temp_store") == 0 || name.compare_to_ignore_case("writable_schema") == 0) && second) return 1;
     }
     return 0;
 }
@@ -481,10 +486,12 @@ fn void js_sqlite_open(JsCtx ctx, void* user) {
             }
             return;
         }
-        // Avoid implicit temp files outside the database's permission scope.
+        // Avoid implicit temp files outside the database's permission scope,
+        // and do not let a database's own schema (its views, triggers and
+        // defaults) call functions with side effects.
         if (g_runtime.sql.exec(
             db.handle,
-            "PRAGMA temp_store=MEMORY",
+            "PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF",
             null,
             null,
             null
