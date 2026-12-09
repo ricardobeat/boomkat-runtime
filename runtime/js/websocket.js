@@ -149,6 +149,11 @@ bk.wsEvent = function (id, kind, a, b) {
 bk.wsServer = function (req, options = {}) {
     if (!(req instanceof Request) || typeof req._id !== "number") throw new TypeError("upgradeWebSocket needs the server's Request");
     if ((req.headers.get("upgrade") || "").toLowerCase() !== "websocket") throw new TypeError("request is not a WebSocket upgrade");
+    // RFC 6455: a version 13 handshake with a key of 16 base64-encoded bytes.
+    if (!/^[A-Za-z0-9+/]{22}==$/.test((req.headers.get("sec-websocket-key") || "").trim())
+        || (req.headers.get("sec-websocket-version") || "").trim() !== "13") {
+        throw new TypeError("request is not a valid WebSocket handshake");
+    }
     const offered = (req.headers.get("sec-websocket-protocol") || "").split(",").map(p => p.trim()).filter(Boolean);
     const protocol = options.protocol === undefined ? "" : String(options.protocol);
     if (protocol && !offered.includes(protocol)) throw new TypeError(`client did not offer subprotocol ${protocol}`);

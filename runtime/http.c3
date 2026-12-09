@@ -16,7 +16,9 @@ import uws;
 extern fn sz recv(CInt fd, void* buf, usz len, CInt flags);
 
 const sz MAX_REQUEST_BODY = 16 * 1024 * 1024;
-const int MAX_HEADERS     = 64;
+// uWS parses at most 99 headers (UWS_HTTP_MAX_HEADERS_COUNT - 1) and refuses
+// more; room for all of them, so none is dropped on the way to JS.
+const int MAX_HEADERS     = 100;
 const uint SLOT_BITS      = 20;
 const uint SLOT_MASK      = (1u << SLOT_BITS) - 1;
 
@@ -1210,9 +1212,9 @@ fn void js_serve(JsCtx ctx, void* udata) {
         uint index  = ctx.arg(0).id();
         String host = ctx.arg(1).as_string() ?? "0.0.0.0";
         int port    = ctx.arg(2).as_int(8080);
+        if (port < 0 || port > 65535) return ctx.throw_error(RANGE, "port must be 0 to 65535");
         String cert = ctx.arg(3).as_string() ?? "";
         String key  = ctx.arg(4).as_string() ?? "";
-        if (port < 0 || port > 65535) return ctx.throw_error(RANGE, "port must be 0 to 65535");
         bool use_tls = cert.len > 0;
         if (use_tls != (key.len > 0)) return ctx.throw_error(TYPE, "tls needs both a cert and a key file");
         Server* parent = g_runtime.worker ? g_runtime.worker.http_server : null;
