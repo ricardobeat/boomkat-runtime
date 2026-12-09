@@ -734,6 +734,28 @@ function normalizePath(p) {
 
 const DEFAULT_PORTS = { "http:": "80", "https:": "443", "ws:": "80", "wss:": "443" };
 
+// WHATWG percent-encode sets. What these leave out cannot end a request line
+// or a header: no control, space or byte outside ASCII survives unescaped.
+const PATH_SET = /[\0-\x20"#<>?`{}\x7f-\uffff]/g;
+const QUERY_SET = /[\0-\x20"#<>\x7f-\uffff]/g;
+const FRAGMENT_SET = /[\0-\x20"<>`\x7f-\uffff]/g;
+const OPAQUE_SET = /[\0-\x1f\x7f-\uffff]/g;
+const USERINFO_SET = /[\0-\x20"#<>?`{}/:;=@[\\\]^|\x7f-\uffff]/g;
+const pct = (c) => encodeURIComponent(c);
+const urlEncode = (s, set) => String(s).toWellFormed().replace(set, pct);
+const FORBIDDEN_HOST = /[\0-\x20#%/:<>?@[\\\]^|\x7f]/;
+
+function urlHost(host, url) {
+    host = host.toLowerCase();
+    if (host.charAt(0) === "[" ? !/^\[[0-9a-f:.]+\]$/.test(host) : FORBIDDEN_HOST.test(host)) throw new TypeError("Invalid URL: " + url);
+    return host;
+}
+
+function urlPort(port, url) {
+    if (!/^\d*$/.test(port) || (port !== "" && Number(port) > 65535)) throw new TypeError("Invalid URL: " + url);
+    return port === "" ? "" : String(Number(port));
+}
+
 function initURL(url, base) {
     url = String(url);
     // Plain http(s) URLs, the server's common case, skip the general split.
@@ -744,7 +766,9 @@ function initURL(url, base) {
         this._f = f;
         return;
     }
-    url = url.trim();
+    // Leading and trailing controls and spaces go, and tabs and newlines
+    // anywhere, before the URL is split.
+    url = url.replace(/^[\0-\x20]+|[\0-\x20]+$/g, "").replace(/[\t\n\r]/g, "");
     let m = urlSplit(url);
     if (!m && base !== undefined) {
         const b = base instanceof URL ? base : new URL(String(base));
@@ -760,9 +784,9 @@ function initURL(url, base) {
         if (!o) throw new TypeError("Invalid URL: " + url);
         this._protocol = o[1].toLowerCase();
         this._username = this._password = this._hostname = this._port = "";
-        this._pathname = o[2];
-        this._search = o[3] && o[3] !== "?" ? o[3] : "";
-        this._hash = o[4] && o[4] !== "#" ? o[4] : "";
+        this._pathname = urlEncode(o[2], OPAQUE_SET);
+        this._search = o[3] && o[3] !== "?" ? urlEncode(o[3], QUERY_SET) : "";
+        this._hash = o[4] && o[4] !== "#" ? urlEncode(o[4], FRAGMENT_SET) : "";
         this._params = null;
         this._opaque = true;
         return;
@@ -776,23 +800,22 @@ function initURL(url, base) {
         const cred = host.slice(0, at);
         host = host.slice(at + 1);
         const c = cred.indexOf(":");
-        if (c < 0) this._username = cred;
-        else { this._username = cred.slice(0, c); this._password = cred.slice(c + 1); }
+        if (c < 0) this._username = urlEncode(cred, USERINFO_SET);
+        else { this._username = urlEncode(cred.slice(0, c), USERINFO_SET); this._password = urlEncode(cred.slice(c + 1), USERINFO_SET); }
     }
     const colon = host.lastIndexOf(":");
     if (colon >= 0 && host.indexOf("]", colon) < 0) {
-        this._hostname = host.slice(0, colon).toLowerCase();
-        this._port = host.slice(colon + 1);
-        if (!/^\d*$/.test(this._port)) throw new TypeError("Invalid URL: " + url);
+        this._hostname = urlHost(host.slice(0, colon), url);
+        this._port = urlPort(host.slice(colon + 1), url);
     } else {
-        this._hostname = host.toLowerCase();
+        this._hostname = urlHost(host, url);
         this._port = "";
     }
     if (DEFAULT_PORTS[this._protocol] === this._port) this._port = "";
     if (this._hostname === "" && (this._protocol === "http:" || this._protocol === "https:")) throw new TypeError("Invalid URL: " + url);
-    this._pathname = normalizePath(m[3] || "/");
-    this._search = m[4] && m[4] !== "?" ? m[4] : "";
-    this._hash = m[5] && m[5] !== "#" ? m[5] : "";
+    this._pathname = normalizePath(urlEncode(m[3] || "/", PATH_SET));
+    this._search = m[4] && m[4] !== "?" ? urlEncode(m[4], QUERY_SET) : "";
+    this._hash = m[5] && m[5] !== "#" ? urlEncode(m[5], FRAGMENT_SET) : "";
     this._params = null;
 }
 
@@ -815,15 +838,19 @@ class URLFallback {
         this._search = query === 65535 || query === url.length - 1 ? "" : url.slice(query);
     }
     get protocol() { if (this._raw !== null) this._expand(); return this._protocol; }
-    set protocol(v) { if (this._raw !== null) this._expand(); this._protocol = String(v); }
+    set protocol(v) {
+        if (this._raw !== null) this._expand();
+        const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):?$/.exec(String(v));
+        if (m) this._protocol = m[1].toLowerCase() + ":";
+    }
     get username() { if (this._raw !== null) this._expand(); return this._username; }
-    set username(v) { if (this._raw !== null) this._expand(); this._username = String(v); }
+    set username(v) { if (this._raw !== null) this._expand(); this._username = urlEncode(v, USERINFO_SET); }
     get password() { if (this._raw !== null) this._expand(); return this._password; }
-    set password(v) { if (this._raw !== null) this._expand(); this._password = String(v); }
+    set password(v) { if (this._raw !== null) this._expand(); this._password = urlEncode(v, USERINFO_SET); }
     get hostname() { if (this._raw !== null) this._expand(); return this._hostname; }
-    set hostname(v) { if (this._raw !== null) this._expand(); this._hostname = String(v); }
+    set hostname(v) { if (this._raw !== null) this._expand(); this._hostname = urlHost(String(v), String(v)); }
     get port() { if (this._raw !== null) this._expand(); return this._port; }
-    set port(v) { if (this._raw !== null) this._expand(); this._port = String(v); }
+    set port(v) { if (this._raw !== null) this._expand(); this._port = urlPort(String(v), String(v)); }
     get pathname() {
         const url = this._raw;
         if (url === null) return this._pathname;
@@ -832,17 +859,26 @@ class URLFallback {
         const query = lo >>> 16;
         return slash === url.length ? "/" : query === 65535 ? url.slice(slash) : url.slice(slash, query);
     }
-    set pathname(v) { if (this._raw !== null) this._expand(); this._pathname = String(v); }
+    set pathname(v) {
+        if (this._raw !== null) this._expand();
+        v = String(v).replace(/[\t\n\r]/g, "");
+        this._pathname = this._opaque ? urlEncode(v, OPAQUE_SET) : normalizePath(urlEncode(v.charAt(0) === "/" ? v : "/" + v, PATH_SET));
+    }
     get hash() { if (this._raw !== null) this._expand(); return this._hash; }
-    set hash(v) { if (this._raw !== null) this._expand(); this._hash = String(v); }
+    set hash(v) {
+        if (this._raw !== null) this._expand();
+        v = String(v).replace(/[\t\n\r]/g, "");
+        if (v !== "" && v.charAt(0) !== "#") v = "#" + v;
+        this._hash = v === "#" ? "" : urlEncode(v, FRAGMENT_SET);
+    }
     get host() { return this.port ? this.hostname + ":" + this.port : this.hostname; }
     get origin() { return this._opaque || this.protocol === "file:" ? "null" : this.protocol + "//" + this.host; }
     get search() { if (this._raw !== null) this._expand(); return this._search; }
     set search(s) {
         if (this._raw !== null) this._expand();
-        s = String(s);
+        s = String(s).replace(/[\t\n\r]/g, "");
         if (s !== "" && s.charAt(0) !== "?") s = "?" + s;
-        this._search = s === "?" ? "" : s;
+        this._search = s === "?" ? "" : urlEncode(s, QUERY_SET);
         if (this._params) this._params._parse(this._search);
     }
     _setSearch(qs) {

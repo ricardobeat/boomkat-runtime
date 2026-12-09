@@ -103,6 +103,8 @@ fn long url_fast_flags(String u) {
         }
     }
     if (slash == lead || (colon != 0xFFFF && colon + 1 == slash) || colon == lead) return -1;
+    // A port past 65535, or one with a leading zero, takes the general path.
+    if (colon != 0xFFFF && (slash - colon - 1 > 5 || u[colon + 1] == '0' || (u[colon + 1:slash - colon - 1].to_int() ?? 65536) > 65535)) return -1;
     return (long)(slash | query << 16 | colon << 32);
 }
 
