@@ -119,7 +119,7 @@
           <tr id="flag-allow"><td><code>--allow-&lt;perm&gt;[=a,b]</code></td><td>Grant a permission category, or restrict it to a comma-separated allowlist.</td></tr>
           <tr id="flag-deny"><td><code>--deny-&lt;perm&gt;=a,b</code></td><td>Deny matching entries. Deny rules always override allow rules and <code>-A</code>.</td></tr>
           <tr id="flag-all"><td><code>-A</code>, <code>--allow-all</code></td><td>Grant every permission category.</td></tr>
-          <tr id="flag-prompt"><td><code>--prompt</code> / <code>--no-prompt</code></td><td>Enable or disable interactive <code>[y/n/A]</code> prompts on <code>/dev/tty</code>. Off by default.</td></tr>
+          <tr id="flag-prompt"><td><code>--prompt</code> / <code>--no-prompt</code></td><td>Enable or disable interactive <code>[y/n/all]</code> prompts on <code>/dev/tty</code>: <code>y</code> grants the item, <code>all</code> the whole category, <code>n</code> denies it. Off by default.</td></tr>
           <tr id="flag-no-sandbox"><td><code>--no-sandbox</code></td><td>Skip the macOS Seatbelt sandbox when prompting is off, or silence the missing-sandbox warning on Linux.</td></tr>
           <tr id="flag-config-beside"><td><code>-P</code></td><td>Load permissions from the <code>boomkat.toml</code> beside the entry script.</td></tr>
           <tr id="flag-config"><td><code>--config &lt;file&gt;</code></td><td>Load permissions from <code>&lt;file&gt;</code>.</td></tr>

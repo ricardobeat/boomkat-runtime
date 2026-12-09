@@ -136,15 +136,38 @@ fn bool check(Perm p, String item, int port = -1) {
 
 fn String describe(String item, int port) => port >= 0 ? string::tformat("%s:%d", item, port) : item;
 
-// y grants this item, A the whole category, n denies it for the session.
+// The prompt shows exactly what is asked for. A script chooses the item, so
+// anything that could move the cursor, recolour or hide text, or pass for
+// another character prints as \xNN: control bytes, DEL, the backslash itself
+// and every byte outside ASCII.
+fn String printable(String s) {
+    DString out = dstring::temp();
+    foreach (c : s) {
+        if (c >= 0x20 && c < 0x7f && c != '\\') {
+            out.append(c);
+        } else {
+            out.appendf("\\x%02x", c);
+        }
+    }
+    return out.str_view();
+}
+
+extern fn CInt tcflush(CInt fd, CInt queue);
+const CInt TCIFLUSH = env::DARWIN ? 1 : 0;
+
+// y grants this item, all the whole category, n denies it for the session.
 fn bool ask(Perm p, String item, int port) {
     File? tty = file::open("/dev/tty", "r+");
     if (catch tty) return false;
     defer (void)tty.close();
     String what = describe(item, port);
     while (true) {
-        io::fprintf(&tty, "\e[1m⚠ allow %s access to \"%s\"?\e[0m [y/n/A] ", p.name, what)!!;
+        // Reset attributes the script's own output may have left on (hidden,
+        // same colour as the background), show the cursor, start a new line.
+        if (catch io::fprintf(&tty, "\e[0m\e[?25h\r\n\e[1m⚠ allow %s access to \"%s\"?\e[0m [y/n/all] ", p.name, printable(what))) return false;
         (void)tty.flush();
+        // Only what is typed after the prompt appears answers it.
+        tcflush(libc::fileno(tty.file), TCIFLUSH);
         String? line = io::treadline(&tty);
         if (catch line) return false;
         switch (line.trim()) {
@@ -152,7 +175,7 @@ fn bool ask(Perm p, String item, int port) {
                 grant(p).allow.push(p == NET && port >= 0 ? what.copy(mem) : item.copy(mem));
                 if (p == READ || p == WRITE) grant(p).location_allow.push(item.copy(mem));
                 return true;
-            case "A":
+            case "all":
                 grant(p).all = true;
                 return true;
             case "n":

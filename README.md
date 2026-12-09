@@ -553,7 +553,7 @@ cannot turn `example.com` into the local network. Paths are canonicalized
 before matching, so symlinks do not escape a grant.
 
 bkr does not prompt unless `--prompt` (or `prompt = true` in the config) turns
-`[y/n/A]` prompts on. When prompting is off, as it is by default, the grants
+`[y/n/all]` prompts on. When prompting is off, as it is by default, the grants
 are fixed for the run, and bkr also applies a
 Seatbelt sandbox (macOS only) that denies the network, exec and writes the grants do
 not cover (`--no-sandbox` turns that off).
