@@ -4,6 +4,7 @@
 module bkr;
 
 import std::io;
+import libc;
 
 extern fn CInt sandbox_init(ZString profile, ulong flags, char** error) @feat(DARWIN);
 extern fn void sandbox_free_error(char* error) @feat(DARWIN);
@@ -19,19 +20,33 @@ fn String sandbox_profile() @feat(DARWIN) {
     if (!any_grant(RUN)) s.append("(deny process-exec* process-fork)");
     if (!grant(WRITE).all) {
         s.append("(deny file-write*)(allow file-write* (regex #\"^/dev/\")");
-        foreach (path : grant(WRITE).allow) s.appendf(" (subpath \"%s\")", canonical(path));
+        foreach (path : grant(WRITE).allow) s.appendf(" (subpath \"%s\")", sbpl_escape(path));
         s.append(")");
     }
     return s.str_view();
 }
 
+// A path as a profile string: a quote or backslash in it would otherwise end
+// the string early and let the rest of the path read as profile rules.
+fn String sbpl_escape(String path) @feat(DARWIN) {
+    DString out = dstring::temp();
+    foreach (c : path) {
+        if (c == '"' || c == '\\') out.append('\\');
+        out.append(c);
+    }
+    return out.str_view();
+}
+
+// A sandbox that was asked for and cannot be applied ends the run: carrying
+// on would run the script with less protection than the grants promise.
 fn void apply_sandbox() {
     if (!g_sandbox || g_runtime.perms.prompt) return;
     $if env::DARWIN:
         char* err;
         if (sandbox_init(sandbox_profile().zstr_tcopy(), 0, &err) != 0) {
-            io::eprintfn("warning: sandbox unavailable: %s", ((ZString)err).str_view());
+            io::eprintfn("error: cannot apply the sandbox: %s (--no-sandbox runs without it)", ((ZString)err).str_view());
             sandbox_free_error(err);
+            libc::exit(1);
         }
     $else
         io::eprintfn("warning: no OS sandbox on this platform; permissions are enforced by the runtime only");

@@ -84,6 +84,9 @@
       <li>When <code>write</code> is scoped, file writes are limited to the canonical granted subpaths and <code>/dev/</code>.</li>
     </ul>
     <p>
+      If the profile cannot be applied, <code>bkr</code> exits rather than run with less protection than the grants promise; <code>--no-sandbox</code> runs without it.
+    </p>
+    <p>
       Linux enforces permissions in the runtime only and prints a startup warning unless <code>--no-sandbox</code> is passed.
     </p>
 
