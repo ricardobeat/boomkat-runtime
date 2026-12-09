@@ -250,6 +250,8 @@ fn void dns_done(Task* t) {
         free(d.host.ptr);
         free(d);
     }
+    // Cancelled while the lookup ran: nobody waits for it, so do not connect.
+    if (!g_runtime.pending_ops.has_key(d.op)) return;
     @pool() {
         if (d.err) {
             reject(d.op, "ENOTFOUND", string::tformat("cannot resolve %s: %s", d.host, gai_strerror(d.err)));
@@ -438,8 +440,31 @@ fn void js_addr(JsCtx ctx, void* udata) {
     };
 }
 
+extern fn UsSocket* socket_close_connecting(CInt ssl, UsSocket* s) @cname("us_socket_close_connecting");
+
+// cancelConnect(op): gives up a connect still in progress. Its promise rejects
+// at once; a lookup still running is dropped when it ends, and a socket still
+// connecting is closed, so neither keeps the process alive until the OS gives
+// up on it. A connect that already completed is the caller's to close.
+fn void js_cancel_connect(JsCtx ctx, void* udata) {
+    uint op = ctx.arg(0).id();
+    if (!g_runtime.pending_ops.has_key(op)) return;
+    foreach (r : g_runtime.res) {
+        if (!r || r.kind != SOCKET || r.connect_op != op) continue;
+        r.connect_op = 0;
+        r.closed = r.gone = true;
+        // No on_close for a socket that never opened: release it here.
+        if (r.sock) socket_close_connecting(r.ssl, r.sock);
+        r.sock = null;
+        res_release(r);
+        break;
+    }
+    reject(op, "ABORT_ERR", "connect cancelled");
+}
+
 const Native[] NET_NATIVES = {
     { "connect", &js_connect, 4 },
+    { "cancelConnect", &js_cancel_connect, 1 },
     { "resolve", &js_resolve, 2 },
     { "listen", &js_listen, 2 },
     { "accept", &js_accept, 2 },

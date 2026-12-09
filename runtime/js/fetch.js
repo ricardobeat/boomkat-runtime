@@ -164,17 +164,19 @@ function bodyStream(reader, headers, method, status) {
 
 const FRAMING = ["content-length", "transfer-encoding", "connection", "keep-alive", "te", "trailer", "upgrade"];
 
-// The operation's result, or the signal's reason as soon as it aborts; a
-// result that arrives after that goes to `discard`.
-function abortable(promise, signal, discard) {
+// The operation's result, or the signal's reason as soon as it aborts. On
+// abort the operation is cancelled; a result that still arrives goes to
+// `discard`.
+function abortable(promise, signal, discard, cancel) {
     if (!signal) return promise;
     if (signal.aborted) {
         promise.then(discard, () => {});
+        cancel();
         return Promise.reject(signal.reason);
     }
     return new Promise((resolve, reject) => {
         let aborted = false;
-        const onAbort = () => { aborted = true; reject(signal.reason); };
+        const onAbort = () => { aborted = true; reject(signal.reason); cancel(); };
         signal.addEventListener("abort", onAbort, { once: true });
         promise.then(
             (value) => { signal.removeEventListener("abort", onAbort); if (aborted) discard(value); else resolve(value); },
@@ -187,8 +189,9 @@ async function requestOnce(url, method, headers, body, signal) {
     const tls = url.protocol === "https:";
     if (!tls && url.protocol !== "http:") throw new TypeError("unsupported protocol: " + url.protocol);
     const port = Number(url.port) || (tls ? 443 : 80);
-    const rid = await abortable(bk.op(bk.connect, url.hostname.replace(/^\[|\]$/g, ""), port, tls), signal,
-        (late) => new bk.Handle(late).close());
+    const connecting = bk.op(bk.connect, url.hostname.replace(/^\[|\]$/g, ""), port, tls);
+    const op = bk.lastOp();
+    const rid = await abortable(connecting, signal, (late) => new bk.Handle(late).close(), () => bk.cancelConnect(op));
     const conn = new bk.Handle(rid);
     const abort = () => conn.close();
     signal?.addEventListener("abort", abort, { once: true });

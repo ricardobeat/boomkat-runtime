@@ -116,6 +116,10 @@ extern fn void arc4random_buf(void* buf, usz n);
 
 // Fills a byte buffer in place. bytes() of a string is the engine's own
 // storage, so only a buffer will do.
+// lastOp() -> the id of the operation bk.op() started last. Read right after
+// the call, it names that operation, so it can be cancelled.
+fn void js_last_op(JsCtx ctx, void* udata) => ctx.ret_number((double)g_runtime.next_op);
+
 fn void js_random(JsCtx ctx, void* udata) {
     if (!ctx.arg(0).is_bytes()) return ctx.throw_error(TYPE, "random expects a byte buffer");
     char[] b = ctx.arg(0).bytes();
@@ -282,6 +286,7 @@ fn HostPort split_host_port(String s) {
 const Native[] CORE_NATIVES = {
     { "queueMicrotask", &js_queue_microtask, 1 },
     { "op", &js_op, 9 },
+    { "lastOp", &js_last_op, 0 },
     { "immediateArm", &js_immediate_arm, 0 },
     { "now", &js_now, 0 },
     { "urlFast", &js_url_fast, 1 },
