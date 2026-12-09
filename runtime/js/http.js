@@ -32,14 +32,18 @@ function mimeType(path) {
 }
 
 // The request path relative to the route prefix, decoded and checked so that a
-// percent-encoded ".." or a NUL byte cannot leave the served directory.
+// percent-encoded ".." or a NUL byte cannot leave the served directory. Null
+// for a bad path, undefined for a hidden one: a name starting with a dot
+// (.env, .git) is not served, except under .well-known.
 function relativePath(pathname, prefix) {
     const base = prefix + "/";
     if (!pathname.startsWith(base)) return null;
     let rel;
     try { rel = decodeURIComponent(pathname.slice(base.length)); } catch { return null; }
     if (rel.startsWith("/") || rel.includes("\\") || rel.includes("\0")) return null;
-    for (const segment of rel.split("/")) if (segment === "." || segment === "..") return null;
+    const segments = rel.split("/");
+    for (const segment of segments) if (segment === "." || segment === "..") return null;
+    for (const segment of segments) if (segment.startsWith(".") && segment !== ".well-known") return undefined;
     return rel === "" || rel.endsWith("/") ? rel + "index.html" : rel;
 }
 
@@ -112,6 +116,7 @@ function directoryHandler(dir, prefix, transpileOn, sourceMaps, extra) {
         try { pathname = new URL(req.url).pathname; } catch { return new Response("Bad Request", { status: 400 }); }
         const rel = relativePath(pathname, prefix);
         if (rel === null) return new Response("Bad Request", { status: 400 });
+        if (rel === undefined) return notFound();
         try {
             if (transpileOn && mode !== false && rel.endsWith(".map")) {
                 const found = await findFile(dir, rel.slice(0, -4));

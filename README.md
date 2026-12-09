@@ -377,7 +377,8 @@ to serve a directory. `.js` requests fall back to TypeScript and JSX sources,
 which are transpiled and cached in memory until their mtime or size changes;
 `sourceMaps` is `"linked"` (default, served at `<path>.map`), `"inline"` or
 `false`. Responses use an extension-based `Content-Type` and a weak `ETag`, and
-the bare prefix redirects to the trailing-slash form. Validation:
+the bare prefix redirects to the trailing-slash form. Names starting with a dot
+(`.env`, `.git/`) are not served, except under `.well-known/`. Validation:
 `python3 tests/run_http_dir.py`.
 
 ### Optional SQLite
