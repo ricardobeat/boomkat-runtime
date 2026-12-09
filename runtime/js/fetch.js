@@ -120,6 +120,8 @@ function bodyStream(reader, headers, method, status) {
     }, PULL_ON_DEMAND);
 }
 
+const FRAMING = ["content-length", "transfer-encoding", "connection", "keep-alive", "te", "trailer", "upgrade"];
+
 async function requestOnce(url, method, headers, body, signal) {
     const tls = url.protocol === "https:";
     if (!tls && url.protocol !== "http:") throw new TypeError("unsupported protocol: " + url.protocol);
@@ -130,6 +132,9 @@ async function requestOnce(url, method, headers, body, signal) {
     signal?.addEventListener("abort", abort, { once: true });
     try {
         const h = new Headers(headers);
+        // bkr frames the request and closes the connection itself; headers
+        // that say otherwise would let a proxy read the body as another request.
+        for (const name of FRAMING) h.delete(name);
         if (!h.has("host")) h.set("host", url.host);
         if (!h.has("user-agent")) h.set("user-agent", "bkr");
         if (!h.has("accept")) h.set("accept", "*/*");
@@ -149,12 +154,13 @@ async function requestOnce(url, method, headers, body, signal) {
         const rh = new Headers();
         for (let i = 1; i < lines.length; i++) {
             const c = lines[i].indexOf(":");
-            if (c > 0) rh.append(lines[i].slice(0, c).trim(), lines[i].slice(c + 1).trim());
+            // A line Headers would refuse (a bad name, a stray LF) is dropped.
+            if (c > 0) try { rh.append(lines[i].slice(0, c).trim(), lines[i].slice(c + 1).trim()); } catch {}
         }
         const status = Number(m[1]);
         // An unread body must not keep the process alive.
         bk.unref(rid);
-        return { status, statusText: m[2], headers: rh, reader, conn };
+        return { status, statusText: m[2].replace(/[^\t\x20-\x7e\x80-\xff]/g, ""), headers: rh, reader, conn };
     } catch (e) {
         conn.close();
         if (signal?.aborted) throw signal.reason;
@@ -167,7 +173,12 @@ async function requestOnce(url, method, headers, body, signal) {
 async function fetch(input, init = {}) {
     const req = input instanceof Request ? input : null;
     let url = new URL(req ? req.url : String(input));
-    let method = (init.method ?? req?.method ?? "GET").toUpperCase();
+    let method = String(init.method ?? req?.method ?? "GET");
+    // A method is a token: anything else could end the request line.
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(method)) throw new TypeError(`Invalid method: ${JSON.stringify(method)}`);
+    if (/^(CONNECT|TRACE|TRACK)$/i.test(method)) throw new TypeError(`Forbidden method: ${method}`);
+    // The standard methods are case-insensitive; any other is sent as given.
+    if (/^(DELETE|GET|HEAD|OPTIONS|POST|PUT|PATCH)$/i.test(method)) method = method.toUpperCase();
     const headers = new Headers(init.headers ?? req?.headers);
     const signal = init.signal ?? req?.signal ?? null;
     let body = null;
@@ -188,6 +199,7 @@ async function fetch(input, init = {}) {
             const next = new URL(res.headers.get("location"), url);
             if (next.origin !== url.origin) {
                 headers.delete("authorization");
+                headers.delete("proxy-authorization");
                 headers.delete("cookie");
             }
             if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {

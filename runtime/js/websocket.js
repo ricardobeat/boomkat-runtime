@@ -45,6 +45,10 @@ class WebSocket extends EventTarget {
         if (typeof protocols === "string") protocols = [protocols];
         protocols = [...protocols].map(String);
         if (new Set(protocols).size !== protocols.length) throw new DOMException("duplicate subprotocol", "SyntaxError");
+        // Each goes into a header: only an HTTP token will do.
+        for (const p of protocols) {
+            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(p)) throw new DOMException(`invalid subprotocol ${JSON.stringify(p)}`, "SyntaxError");
+        }
         this.#url = u.href;
         connectClient(this, u, protocols).then(
             ({ transport, protocol }) => {
