@@ -224,7 +224,9 @@ fn void dns_work(Task* t) {
     d.addrs.init(mem);
     AddrInfo hints = { .ai_socktype = SOCK_STREAM };
     AddrInfo* res;
-    d.err = getaddrinfo(d.host.zstr_copy(mem), null, &hints, &res);
+    ZString host = d.host.zstr_copy(mem);
+    defer free(host);
+    d.err = getaddrinfo(host, null, &hints, &res);
     if (d.err) return;
     defer freeaddrinfo(res);
     for (AddrInfo* a = res; a; a = a.ai_next) {

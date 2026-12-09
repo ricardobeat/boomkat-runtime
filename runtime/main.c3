@@ -114,7 +114,10 @@ fn void js_url_fast(JsCtx ctx, void* udata) {
 
 extern fn void arc4random_buf(void* buf, usz n);
 
+// Fills a byte buffer in place. bytes() of a string is the engine's own
+// storage, so only a buffer will do.
 fn void js_random(JsCtx ctx, void* udata) {
+    if (!ctx.arg(0).is_bytes()) return ctx.throw_error(TYPE, "random expects a byte buffer");
     char[] b = ctx.arg(0).bytes();
     if (b.len) arc4random_buf(b.ptr, b.len);
 }
