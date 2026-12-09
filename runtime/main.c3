@@ -370,7 +370,7 @@ fn void? boot() {
 
 fn void usage() {
     io::eprintn(
-        "usage: bkr check script.js | bkr check --browser [--import-map=file] entry... | bkr fmt [--check] [paths...] | bkr types [dir] | bkr [--allow-<perm>[=list]] [--deny-<perm>=list] [-A] [--no-prompt] [--no-sandbox] [--config file] [--time-limit=ms] [--http-workers=1..64] script.js [args...] | bkr [flags] [repl] | bkr test [flags] [--watch] [--filter=text] [paths...]"
+        "usage: bkr check script.js | bkr check --browser [--import-map=file] entry... | bkr fmt [--check] [paths...] | bkr types [dir] | bkr [--allow-<perm>[=list]] [--deny-<perm>=list] [-A] [--prompt] [--no-sandbox] [-P | --config file] [--time-limit=ms] [--http-workers=1..64] script.js [args...] | bkr [flags] [repl] | bkr test [flags] [--watch] [--filter=text] [paths...]"
     );
     io::eprintn("permissions: net read write env run ffi sys import");
     io::eprintn("--http-processes=1..64 runs isolated HTTP processes behind a native socket dispatcher");
@@ -379,12 +379,17 @@ fn void usage() {
 
 fn void? parse_args(String[] argv) {
     String config = "";
+    bool beside   = false;
     usz i         = 1;
     for (; i < argv.len; i++) {
         String a = argv[i];
         if (!a.starts_with("-")) break;
         if (a == "--config" && i + 1 < argv.len) {
             config = argv[++i];
+            continue;
+        }
+        if (a == "-P") {
+            beside = true;
             continue;
         }
         if (a == "--no-sandbox") {
@@ -417,9 +422,10 @@ fn void? parse_args(String[] argv) {
     g_runtime.args.init(mem);
     foreach (a : argv[i + 1..]) g_runtime.args.push(a);
 
-    if (!config.len) {
-        String beside = string::tformat("%s/boomkat.toml", g_runtime.main[:g_runtime.main.rindex_of_char('/')!!]);
-        if (file::is_file(beside)) config = beside;
+    // A config file grants only when asked for: whoever can drop a
+    // boomkat.toml beside a script must not grant that script anything.
+    if (!config.len && beside) {
+        config = string::tformat("%s/boomkat.toml", g_runtime.main[:g_runtime.main.rindex_of_char('/')!!]);
     }
     if (config.len) {
         // Flags win: they are applied again on top of the file.
@@ -429,6 +435,10 @@ fn void? parse_args(String[] argv) {
         }
         for (usz j = 1; j < i; j++) (void)parse_perm_flag(argv[j]);
     }
+    // The working directory is readable and writable by default.
+    String cwd = (String)(path::tcwd() ?? (Path)"/");
+    add_entry(READ, &grant(READ).allow, cwd, "");
+    add_entry(WRITE, &grant(WRITE).allow, cwd, "");
 }
 
 extern fn CInt bkr_process_supervise(ZString* argv, CInt count);
@@ -446,8 +456,8 @@ fn int main(String[] argv) {
         watch_tests(argv);
         return 0;
     }
+    // No prompts unless --prompt (or a config's prompt = true) asks for them.
     init_perms();
-    g_runtime.perms.prompt = libc::isatty(0) != 0 && libc::isatty(2) != 0;
     if (browser_check) {
         argv = browser_check_argv(argv);
     } else if (argv.len >= 2 && argv[1] == "test") {

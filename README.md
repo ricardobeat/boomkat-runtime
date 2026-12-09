@@ -520,16 +520,19 @@ BKR_BIN="$PWD/out/bkr-perf-asan" python3 tests/run_http.py
 
 ## Permissions
 
-Deny by default. Grants come from flags, from a `boomkat.toml` beside the
-script (or `--config`), and, on a terminal, from `[y/n/A]` prompts. Flags win
-over the file. `net` is one permission (no listen/connect split) and takes
-allowlists.
+Deny by default, except that the working directory is readable and writable.
+Grants come from flags, and from a config file only when one is asked for:
+`-P` loads the `boomkat.toml` beside the script, `--config file` loads that
+file. A file next to a script never grants anything on its own, so a project
+you download cannot grant itself access. Flags win over the file. `net` is one
+permission (no listen/connect split) and takes allowlists.
 
 ```sh
 bkr --allow-net=api.example.com,:8080 --allow-read=./data --allow-write=./out app.js
 bkr -A app.js                      # everything
 bkr --deny-net=169.254.169.254 -A app.js
-bkr --no-prompt app.js             # never ask
+bkr -P app.js                      # apply ./boomkat.toml beside app.js
+bkr --prompt app.js                # ask on the terminal for what is missing
 ```
 
 ```toml
@@ -546,7 +549,9 @@ loopback or private address needs that address granted, so a hostile DNS answer
 cannot turn `example.com` into the local network. Paths are canonicalized
 before matching, so symlinks do not escape a grant.
 
-When prompting is off the grants are fixed for the run, and bkr also applies a
+bkr does not prompt unless `--prompt` (or `prompt = true` in the config) turns
+`[y/n/A]` prompts on. When prompting is off, as it is by default, the grants
+are fixed for the run, and bkr also applies a
 Seatbelt sandbox (macOS only) that denies the network, exec and writes the grants do
 not cover (`--no-sandbox` turns that off).
 

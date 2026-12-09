@@ -8,9 +8,11 @@ import { dirname } from "path";
 const here = dirname(import.meta.url);
 const dec = new TextDecoder();
 
-async function bkr(script, flags = ["-A"], args = []) {
+// The working directory is granted by default; permission checks run from an
+// empty one so that grant covers nothing they look at.
+async function bkr(script, flags = ["-A"], args = [], cwd = "") {
     const { code, stdout, stderr } = await run(execPath, {
-        args: ["--no-sandbox", "--no-prompt", ...flags, script, ...args],
+        args: ["--no-sandbox", "--no-prompt", ...flags, script, ...args], cwd,
     });
     const out = dec.decode(stdout), err = dec.decode(stderr);
     assertEquals(code, 0, out + err);
@@ -22,6 +24,8 @@ test("workers: main, stress, permissions and dependency denial", async () => {
     const dir = `${here}/.workers-fixture-${Date.now()}`;
     await mkdir(dir, { recursive: true });
     try {
+        const empty = `${dir}/empty`;
+        await mkdir(empty);
         const fixture = `${dir}/data.txt`;
         await writeText(fixture, "worker fixture");
         assertEquals(await bkr(`${here}/workers/main.js`, ["-A"], [fixture]), "Workers: cloning, TS/TLA, isolation, async resources, nested workers, lifecycle and interruption passed");
@@ -37,7 +41,7 @@ test("workers: main, stress, permissions and dependency denial", async () => {
             "throw new Error(JSON.stringify(e.data));" +
             "console.log('Worker permissions inherited'); };" +
             "w.postMessage({path:" + JSON.stringify(fixture) + "});");
-        assertEquals(await bkr(inherited, [`--allow-read=${worker}`]), "Worker permissions inherited");
+        assertEquals(await bkr(inherited, [`--allow-read=${worker}`], [], empty), "Worker permissions inherited");
         assertEquals(await readText(fixture), "worker fixture");
 
         const denied = `${dir}/denied.js`;
@@ -46,7 +50,7 @@ test("workers: main, stress, permissions and dependency denial", async () => {
             "catch (e) { denied = e.code === 'PERMISSION_DENIED'; }" +
             "if (!denied) throw new Error('worker escaped read permission');" +
             "console.log('Worker entry read denied');");
-        assertEquals(await bkr(denied, []), "Worker entry read denied");
+        assertEquals(await bkr(denied, [], [], empty), "Worker entry read denied");
 
         const importer = `${here}/workers/import-permissions.ts`;
         const importDenied = `${dir}/import-denied.js`;
@@ -57,7 +61,7 @@ test("workers: main, stress, permissions and dependency denial", async () => {
             "w.addEventListener('close', () => {" +
             "if (!denied) throw new Error('missing worker import error');" +
             "console.log('Worker dependency read denied'); });");
-        assertEquals(await bkr(importDenied, [`--allow-read=${importer}`]), "Worker dependency read denied");
+        assertEquals(await bkr(importDenied, [`--allow-read=${importer}`], [], empty), "Worker dependency read denied");
     } finally {
         await remove(dir, { recursive: true });
     }

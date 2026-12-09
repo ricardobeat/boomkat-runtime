@@ -119,9 +119,10 @@
           <tr id="flag-allow"><td><code>--allow-&lt;perm&gt;[=a,b]</code></td><td>Grant a permission category, or restrict it to a comma-separated allowlist.</td></tr>
           <tr id="flag-deny"><td><code>--deny-&lt;perm&gt;=a,b</code></td><td>Deny matching entries. Deny rules always override allow rules and <code>-A</code>.</td></tr>
           <tr id="flag-all"><td><code>-A</code>, <code>--allow-all</code></td><td>Grant every permission category.</td></tr>
-          <tr id="flag-prompt"><td><code>--prompt</code> / <code>--no-prompt</code></td><td>Enable or disable interactive <code>[y/n/A]</code> prompts on <code>/dev/tty</code>. Defaults to on when both stdin and stderr are TTYs.</td></tr>
+          <tr id="flag-prompt"><td><code>--prompt</code> / <code>--no-prompt</code></td><td>Enable or disable interactive <code>[y/n/A]</code> prompts on <code>/dev/tty</code>. Off by default.</td></tr>
           <tr id="flag-no-sandbox"><td><code>--no-sandbox</code></td><td>Skip the macOS Seatbelt sandbox when prompting is off, or silence the missing-sandbox warning on Linux.</td></tr>
-          <tr id="flag-config"><td><code>--config &lt;file&gt;</code></td><td>Load permissions from <code>&lt;file&gt;</code> instead of looking for <code>boomkat.toml</code> beside the entry script.</td></tr>
+          <tr id="flag-config-beside"><td><code>-P</code></td><td>Load permissions from the <code>boomkat.toml</code> beside the entry script.</td></tr>
+          <tr id="flag-config"><td><code>--config &lt;file&gt;</code></td><td>Load permissions from <code>&lt;file&gt;</code>.</td></tr>
         </tbody>
       </table>
 
@@ -140,7 +141,7 @@
 
       <h2 id="toml"><code>boomkat.toml</code></h2>
       <p>
-        Loaded automatically from the entry script's directory (or the path given to <code>--config</code>). Relative paths in <code>read</code> and <code>write</code> resolve against the directory containing the TOML file. Each key takes a boolean or an array of allowlist strings; CLI flags override the file.
+        Read only when asked for: <code>-P</code> loads the one in the entry script's directory, <code>--config</code> loads the given path. Relative paths in <code>read</code> and <code>write</code> resolve against the directory containing the TOML file. Each key takes a boolean or an array of allowlist strings; CLI flags override the file.
       </p>
       <pre class="ink"><code><span class="ink-s2">[permissions]</span>
 <span class="ink-s2">prompt</span> <span class="ink-s2">=</span> <span class="ink-s5">false</span>

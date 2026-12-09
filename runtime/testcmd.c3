@@ -17,7 +17,7 @@ await __run(args);
 `;
 
 // The runner's module path. It sits in the working directory, so a
-// boomkat.toml there configures the run as it would a script beside it.
+// boomkat.toml there configures the run (with -P) as it would a script beside it.
 const String TEST_ENTRY_NAME = "[bkr test]";
 
 tlocal bool g_testing;

@@ -43,12 +43,15 @@
 <span class="ink-s0"># Allow everything except cloud metadata IPs</span>
 <span class="ink-s5">bkr</span> <span class="ink-s9">-A</span> <span class="ink-s9">--deny-net=169.254.169.254</span> <span class="ink-s9">app.js</span>
 
-<span class="ink-s0"># Disable interactive terminal prompts</span>
-<span class="ink-s5">bkr</span> <span class="ink-s9">--no-prompt</span> <span class="ink-s9">--allow-net=:8080</span> <span class="ink-s9">app.js</span></code></pre>
+<span class="ink-s0"># Ask on the terminal for anything not granted</span>
+<span class="ink-s5">bkr</span> <span class="ink-s9">--prompt</span> <span class="ink-s9">--allow-net=:8080</span> <span class="ink-s9">app.js</span></code></pre>
+    <p>
+      With no flags at all, a script can read and write inside the working directory and nothing else. There are no prompts unless you pass <code>--prompt</code>.
+    </p>
 
     <h2>Project defaults in <code>boomkat.toml</code></h2>
     <p>
-      <code>bkr</code> loads <code>boomkat.toml</code> from the entry script's directory (or the path passed to <code>--config</code>).
+      <code>bkr -P</code> loads <code>boomkat.toml</code> from the entry script's directory; <code>--config &lt;file&gt;</code> loads another file. Without either, no config file is read, so a project you download cannot grant itself access by shipping one.
       Relative paths in <code>read</code> and <code>write</code> resolve against the directory containing the TOML file. CLI flags are applied on top of the file and always take precedence.
     </p>
     <pre class="ink"><code><span class="ink-s2">[permissions]</span>
@@ -59,7 +62,7 @@
 <span class="ink-s2">env</span> <span class="ink-s2">=</span> [<span class="ink-s9">"APP_*"</span>]
 <span class="ink-s2">run</span> <span class="ink-s2">=</span> [<span class="ink-s9">"git"</span>]</code></pre>
     <p class="note">
-      When <code>prompt = false</code> (or <code>--no-prompt</code> is set), grants are fixed for the run and macOS applies a Seatbelt sandbox blocking network, process execution, and file writes outside those grants. Pass <code>--no-sandbox</code> to skip the OS sandbox.
+      When prompting is off (the default, <code>prompt = false</code> or <code>--no-prompt</code>), grants are fixed for the run and macOS applies a Seatbelt sandbox blocking network, process execution, and file writes outside those grants. Pass <code>--no-sandbox</code> to skip the OS sandbox.
     </p>
 
     <h2>Drop privileges at run time</h2>
@@ -76,7 +79,7 @@
 
 <span class="ink-s2">const</span> <span class="ink-s2">status</span> <span class="ink-s2">=</span> <span class="ink-s2">await</span> <span class="ink-s5">query</span>({ <span class="ink-s2">name</span>: <span class="ink-s9">"read"</span>, <span class="ink-s2">path</span>: <span class="ink-s9">"./secrets.json"</span> });
 <span class="ink-s2">console</span>.<span class="ink-s5">log</span>(<span class="ink-s2">status</span>.<span class="ink-s2">state</span>); <span class="ink-s0">// "denied"</span></code></pre>
-    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">--no-prompt</span> <span class="ink-s9">--allow-read=./secrets.json</span> <span class="ink-s9">app.ts</span></code></pre>
+    <pre class="ink"><code><span class="ink-s5">bkr</span> <span class="ink-s9">--allow-read=./secrets.json</span> <span class="ink-s9">app.ts</span></code></pre>
     <p>
       With prompting disabled, revoked permissions stay revoked; calling <code>request()</code> cannot widen access again.
     </p>

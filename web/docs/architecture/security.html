@@ -37,7 +37,10 @@
       Permission state lives in native C3 memory outside the JS heap. Every call that touches the network, filesystem, environment, or child processes checks that state before doing any work. Deny rules run before allow rules, so <code>--deny-net=169.254.169.254</code> blocks that address even with <code>-A</code>.
     </p>
     <p>
-      When interactive prompting is off (<code>--no-prompt</code>, <code>prompt = false</code> in <code>boomkat.toml</code>, non-TTY stdio, or inside a worker thread), grants are locked for the process: scripts can narrow their access with <code>permissions.revoke()</code>, but cannot widen it.
+      Interactive prompting is off unless <code>--prompt</code> (or <code>prompt = true</code> in a config) turns it on, and always off inside a worker thread. With it off, grants are locked for the process: scripts can narrow their access with <code>permissions.revoke()</code>, but cannot widen it.
+    </p>
+    <p>
+      Grants come only from the person running <code>bkr</code>: flags, or a config file they name (<code>-P</code> for the <code>boomkat.toml</code> beside the script, <code>--config</code> for any other). A config file next to a script is never read on its own, so a downloaded project cannot grant itself access. The one default grant is read and write access to the working directory.
     </p>
 
     <h2>DNS rebinding and private network protection</h2>

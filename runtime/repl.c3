@@ -10,7 +10,7 @@ const String REPL_MAIN = `import "repl";
 `;
 
 // The prompt's module path; like the test runner's, it sits in the working
-// directory so relative imports and a boomkat.toml there apply.
+// directory so relative imports and a boomkat.toml there (with -P) apply.
 const String REPL_ENTRY_NAME = "[bkr repl]";
 
 tlocal bool g_repl;
