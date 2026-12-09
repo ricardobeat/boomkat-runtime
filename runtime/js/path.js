@@ -72,9 +72,16 @@ export function format(o) {
     return dir ? (dir.endsWith("/") ? dir + base : dir + "/" + base) : base;
 }
 
-export function toFileUrl(p) { return new URL("file://" + encodeURI(resolve(p))); }
+// Each segment is escaped whole, so "#" and "?" stay part of the path.
+export function toFileUrl(p) {
+    return new URL("file://" + resolve(p).split("/").map(encodeURIComponent).join("/"));
+}
+// An encoded slash or NUL would decode into a different path than the URL
+// names, and a host other than localhost names another machine.
 export function fromFileUrl(u) {
     u = u instanceof URL ? u : new URL(u);
     if (u.protocol !== "file:") throw new TypeError("not a file URL");
+    if (u.hostname !== "" && u.hostname !== "localhost") throw new TypeError("file URL host must be empty or localhost");
+    if (/%2f|%00/i.test(u.pathname)) throw new TypeError("file URL path must not encode / or NUL");
     return decodeURIComponent(u.pathname);
 }
