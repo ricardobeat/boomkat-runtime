@@ -104,7 +104,12 @@ enum PermState {
     DENIED,
 }
 
+// Every item ends up as a C string, which stops at the first NUL: a check on
+// "secret\0" would pass where the call that follows reads "secret".
+fn bool has_nul(String s) => @ok(s.index_of_char('\0'));
+
 fn PermState query(Perm p, String item = "", int port = -1) {
+    if (has_nul(item)) return DENIED;
     Grant* g = grant(p);
     if (item.len) {
         if (g.denies(p, item, port)) return DENIED;
@@ -196,6 +201,7 @@ fn bool check_env(String name) => check(ENV, name);
 // `path` is absolute and lexically normalized. This deliberately checks
 // a symlink's location rather than resolving its target.
 fn bool check_path_location(Perm p, String path) {
+    if (has_nul(path)) return false;
     Grant* g = grant(p);
     foreach (entry : g.location_deny) if (path_match(entry, path)) return false;
     if (g.all) return true;
@@ -261,6 +267,8 @@ fn String canonical(String path, String base = "") {
 
 // Internal callers may reuse an already-normalized absolute path.
 fn String canonical_absolute(String abs) {
+    // realpath would drop everything from a NUL on; keep it for query to refuse.
+    if (has_nul(abs)) return abs;
     String quick = canonical_cached(abs);
     if (quick.len) return quick;
     return canonical_slow(abs);
