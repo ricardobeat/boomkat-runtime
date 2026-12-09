@@ -1,7 +1,7 @@
 // Limits and checks on inputs a script or a peer controls.
 // Run with: bkr test --no-sandbox -A tests/hardening.test.js
 import { test, assert, assertEquals, assertThrows } from "test";
-import { getCookie } from "http";
+import { getCookie, serve } from "http";
 import { listen } from "net";
 import { toFileUrl, fromFileUrl } from "path";
 import { Database } from "sqlite";
@@ -100,4 +100,44 @@ test("the time limit covers unhandledrejection listeners", async () => {
     } finally {
         await remove(script);
     }
+});
+
+test("an aborted connect does not keep the process alive", async () => {
+    const script = `${here}/.hardening-abort-${Date.now()}.js`;
+    // 10.255.255.1 is not routed: the connect would hang until the OS gives up.
+    await writeText(script, `const c = new AbortController(); setTimeout(() => c.abort(), 50);
+console.log(await fetch("http://10.255.255.1/", { signal: c.signal }).then(() => "ok", (e) => e.name));`);
+    try {
+        const started = Date.now();
+        const { code, stdout } = await run(execPath, { args: ["--no-sandbox", "--allow-net", script] });
+        assertEquals([code, new TextDecoder().decode(stdout).trim()], [0, "AbortError"]);
+        assert(Date.now() - started < 5000, "the process outlived the abort");
+    } finally {
+        await remove(script);
+    }
+});
+
+test("decompression gives output only as it is read", async () => {
+    const zeros = new Blob([new Uint8Array(32 * 1024 * 1024)]).stream().pipeThrough(new CompressionStream("gzip"));
+    const packed = new Uint8Array(await new Response(zeros).arrayBuffer());
+    const reader = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+    const first = await reader.read();
+    assert(first.value.length <= 1024 * 1024, `first chunk was ${first.value.length} bytes`);
+    await reader.cancel();
+    const data = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 7) % 251);
+    const back = new Uint8Array(await new Response(
+        new Blob([data]).stream().pipeThrough(new CompressionStream("deflate")).pipeThrough(new DecompressionStream("deflate")),
+    ).arrayBuffer());
+    assert(back.length === data.length && back.every((v, i) => v === data[i]), "round trip changed the data");
+});
+
+test("serve refuses a body past maxRequestBodySize", async () => {
+    const server = serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 10, fetch: async (r) => new Response(String((await r.bytes()).length)) });
+    try {
+        const post = (n) => fetch(`http://127.0.0.1:${server.port}/`, { method: "POST", body: "x".repeat(n) }).then((r) => r.status);
+        assertEquals([await post(10), await post(11)], [200, 413]);
+    } finally {
+        await server.stop(true);
+    }
+    assertThrows(() => serve({ port: 0, maxRequestBodySize: -1, fetch: () => new Response() }), RangeError);
 });

@@ -15,6 +15,7 @@ import uws;
 
 extern fn sz recv(CInt fd, void* buf, usz len, CInt flags);
 
+// The default for serve()'s maxRequestBodySize: a body past it gets a 413.
 const sz MAX_REQUEST_BODY = 16 * 1024 * 1024;
 // uWS parses at most 99 headers (UWS_HTTP_MAX_HEADERS_COUNT - 1) and refuses
 // more; room for all of them, so none is dropped on the way to JS.
@@ -35,6 +36,7 @@ struct Server {
     int requested_port;
     int port;
     bool tls;
+    sz max_body;
     uint pool_live;
     bool pool_started;
 }
@@ -990,7 +992,7 @@ fn void on_aborted(void* user) {
 fn void on_data(void* user, char* chunk, sz len, CInt last) {
     Conn* c = conn_find((ulong)(usz)user);
     if (!c || !c.res) return;
-    if (c.body.len() + len > MAX_REQUEST_BODY) {
+    if (c.body.len() + len > c.server.max_body) {
         finish_plain(c, 413, "Payload Too Large");
         return;
     }
@@ -1205,7 +1207,7 @@ fn void js_http_static_route(JsCtx ctx, void* udata) {
     };
 }
 
-// serve(index, hostname, port, cert, key) -> bound port. A cert and key are
+// serve(index, hostname, port, cert, key, maxBody) -> bound port. A cert and key are
 // file paths; both or neither.
 fn void js_serve(JsCtx ctx, void* udata) {
     @pool() {
@@ -1213,6 +1215,10 @@ fn void js_serve(JsCtx ctx, void* udata) {
         String host = ctx.arg(1).as_string() ?? "0.0.0.0";
         int port    = ctx.arg(2).as_int(8080);
         if (port < 0 || port > 65535) return ctx.throw_error(RANGE, "port must be 0 to 65535");
+        double limit = ctx.arg(5).as_number() ?? (double)MAX_REQUEST_BODY;
+        // Bodies are buffered whole, so the limit is what one request may hold.
+        if (!(limit >= 0 && limit <= (double)uint::max)) return ctx.throw_error(RANGE, "maxRequestBodySize must be 0 to 4 GiB");
+        sz max_body = (sz)limit;
         String cert = ctx.arg(3).as_string() ?? "";
         String key  = ctx.arg(4).as_string() ?? "";
         bool use_tls = cert.len > 0;
@@ -1260,6 +1266,7 @@ fn void js_serve(JsCtx ctx, void* udata) {
         s.hostname = host.copy(mem);
         s.requested_port = port;
         s.tls = use_tls;
+        s.max_body = max_body;
         CInt bound = parent ? parent.port : uws::app_listen(s.app, host.zstr_tcopy(), port);
         if (bound < 0) {
             ctx.throw_coded("EADDRINUSE", string::tformat("could not listen on %s", describe(host, port)));
@@ -1340,7 +1347,7 @@ const Native[] HTTP_NATIVES = {
     { "httpPoolCount", &js_http_pool_count, 1 },
     { "httpPoolPending", &js_http_pool_pending, 1 },
     { "httpPoolTarget", &js_http_pool_target, 0 },
-    { "serve", &js_serve, 5 },
+    { "serve", &js_serve, 6 },
     { "staticRoute", &js_static_route, 6 },
     { "httpRoute", &js_http_route, 5 },
     { "httpStaticRoute", &js_http_static_route, 7 },

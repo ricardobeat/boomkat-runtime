@@ -297,9 +297,11 @@ export function serve(opts, fetch) {
     if (tls && (typeof tls.cert !== "string" || typeof tls.key !== "string")) {
         throw new TypeError("tls needs cert and key file paths");
     }
+    const maxBody = opts.maxRequestBodySize === undefined ? 16 * 1024 * 1024 : opts.maxRequestBodySize;
+    if (!Number.isSafeInteger(maxBody) || maxBody < 0) throw new RangeError("maxRequestBodySize must be a whole number of bytes");
     const h = { fetch, error: opts.error, server: null };
     const index = bk.addHandler(h);
-    const bound = bk.serve(index, hostname, port, tls ? tls.cert : "", tls ? tls.key : "");
+    const bound = bk.serve(index, hostname, port, tls ? tls.cert : "", tls ? tls.key : "", maxBody);
     try {
         for (const args of statics) bk.staticRoute(index, ...args);
         for (const route of routes) {

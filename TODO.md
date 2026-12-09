@@ -65,7 +65,7 @@ Tooling:
 - [ ] Format and lint.
 
 Security follow-ups:
-- [ ] Cancel a pending native `connect` on abort; today it keeps the process alive until the OS times out.
-- [ ] Cap decompressed output per `zlibPush` call (now bounded only by chunk size times the ratio).
+- [x] Cancel a pending native `connect` on abort.
+- [x] Cap decompressed output per `zlibPush` call (1 MiB, the rest on the next read).
 - [ ] `mkdir` follows a link swapped in after the check (no no-follow `mkdirat` on macOS).
-- [ ] A `serve` option for the request body limit (fixed at 16 MiB).
+- [x] `serve({ maxRequestBodySize })` (default 16 MiB).

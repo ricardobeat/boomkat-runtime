@@ -49,7 +49,7 @@ built-in or an error, and remote imports are not supported.
 
 | module | surface |
 |---|---|
-| `http` | `serve({ port, hostname, tls, routes, middleware, fetch, error, onListen })` -> `{ port, finished, stop(force), requestIP(req) }`; `upgradeWebSocket(req)`; `getCookie`, `setCookie`, `deleteCookie`, `serializeCookie` |
+| `http` | `serve({ port, hostname, tls, routes, middleware, fetch, error, onListen, maxRequestBodySize })` -> `{ port, finished, stop(force), requestIP(req) }`; `upgradeWebSocket(req)`; `getCookie`, `setCookie`, `deleteCookie`, `serializeCookie` |
 | `net` | `connect({ hostname, port, tls })`, `listen({ hostname, port })`, `resolve(host)`; connections expose `read`, `write`, `closeWrite`, `close`, `readable`, `writable` |
 | `file` | `body`, `read`, `readText`, `write`, `writeText`, `open`, `stat`, `list`, `mkdir`, `remove`, `rename`, `copy`, `exists` |
 | `process` | `args`, `pid`, `execPath`, `exit`, `env`, `stdin`/`stdout`/`stderr`, `spawn`, `run` |
