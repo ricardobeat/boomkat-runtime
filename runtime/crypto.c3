@@ -6,7 +6,14 @@ import boomkat;
 import std::crypto::argon2;
 import std::hash::sha256;
 
-extern fn CInt crypto_memcmp(void* a, void* b, usz len) @cname("CRYPTO_memcmp");
+// Equal-length buffers compared in time that does not depend on where they
+// differ. Native, since OpenSSL (and its CRYPTO_memcmp) may be absent.
+fn bool equal_ct(char[] a, char[] b) {
+    if (a.len != b.len) return false;
+    char diff;
+    foreach (i, c : a) diff |= c ^ b[i];
+    return @volatile_load(diff) == 0;
+}
 
 const String PASSWORD_PREFIX = "$argon2id$v=19$m=19456,t=2,p=1$";
 const uint MAX_PASSWORD_JOBS = 2;
@@ -65,7 +72,7 @@ fn void password_work(Task* task) {
                 || decoded.assoc.len
                 || decoded.key_id.len) return;
             argon2::hash_raw(digest[..], p.password, decoded.opts);
-            p.valid = crypto_memcmp(&digest, decoded.hash.ptr, digest.len) == 0;
+            p.valid = equal_ct(digest[..], decoded.hash);
         }
         return;
     }
@@ -171,7 +178,7 @@ fn void js_crypto_equal(JsCtx ctx, void* udata) {
     }
     char[] a = ctx.arg(0).bytes();
     char[] b = ctx.arg(1).bytes();
-    ctx.ret_bool(a.len == b.len && (!a.len || crypto_memcmp(a.ptr, b.ptr, a.len) == 0));
+    ctx.ret_bool(equal_ct(a, b));
 }
 
 fn void js_crypto_hex(JsCtx ctx, void* udata) {
